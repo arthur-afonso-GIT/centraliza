@@ -14,13 +14,15 @@ test('exibe não lidas, marca a conversa aberta e mantém leitura após recarreg
     if (path === '/api/conversas/1/leitura/' && route.request().method() === 'POST') {
       const body = route.request().postDataJSON() as { mensagem_id: number };
       cursor = Math.max(cursor, body.mensagem_id);
-      return route.fulfill({ json: { ultima_mensagem_lida_id: cursor } });
+      return route.fulfill({ json: { ultima_mensagem_lida_id: cursor, nao_lidas: mensagens.filter(m => m.id > cursor && m.autor_id !== 2).length } });
     }
-    if (path === '/api/conversas/') return route.fulfill({ json: { resultados: [{
+    const resumo = {
       id: 1, titulo: 'Visita técnica', criada_em: '2026-11-18T12:00:00Z', atualizada_em: '2026-11-18T12:02:00Z',
       participantes: [{ id: 1, nome: 'Gestor de teste' }, { id: 2, nome: 'Inspetor de teste' }],
-      mensagens, ultima_mensagem_lida_id: cursor, nao_lidas: mensagens.filter(m => m.id > cursor && m.autor_id !== 2).length,
-    }] } });
+      ultima_mensagem: mensagens.at(-1)?.texto, ultima_mensagem_lida_id: cursor, nao_lidas: mensagens.filter(m => m.id > cursor && m.autor_id !== 2).length,
+    };
+    if (path === '/api/conversas/') return route.fulfill({ json: { resultados: [resumo], proximo_cursor: null } });
+    if (path === '/api/conversas/1/') return route.fulfill({ json: { ...resumo, mensagens, proximo_cursor: null } });
     return route.fulfill({ status: 404 });
   });
   await entrarComo(page, 'inspetor');

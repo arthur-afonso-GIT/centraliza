@@ -42,7 +42,8 @@ export default function ConversasWorkspace({ user }: { user: User }) {
   const [maisMensagens, setMaisMensagens] = useState(false);
   const historicoVersao = useRef(0);
   const prepend = useRef<{ height: number; top: number } | null>(null);
-  const [membros, setMembros] = useState<ParticipanteConversa[]>([]);
+  const [membros, setMembros] = useState<ParticipanteConversa[] | null>(null);
+  const [erroMembros, setErroMembros] = useState(false);
   const [selecionadaId, setSelecionadaId] = useState<number | null>(null);
   const [mostrarConversa, setMostrarConversa] = useState(false);
   const [criando, setCriando] = useState(false);
@@ -79,10 +80,10 @@ export default function ConversasWorkspace({ user }: { user: User }) {
       setCursorLista(null); setListaExpandida(false);
       if (!filtrosValidos(filtros)) { setConversas([]); setPesquisando(false); return; }
       setPesquisando(true);
-      Promise.all([listarConversas(controller.signal, filtros), listarMembrosChat(controller.signal)])
-        .then(([page, team]) => {
+      listarConversas(controller.signal, filtros)
+        .then(page => {
           if (controller.signal.aborted || versao !== consultaAtual.current) return;
-          setConversas(anteriores => conciliarLeituras(anteriores, page.resultados, user.id)); setCursorLista(page.proximo_cursor ?? null); setMembros(team); setErro('');
+          setConversas(anteriores => conciliarLeituras(anteriores, page.resultados, user.id)); setCursorLista(page.proximo_cursor ?? null); setErro('');
         })
         .catch((reason: unknown) => {
           if (controller.signal.aborted) return;
@@ -92,6 +93,19 @@ export default function ConversasWorkspace({ user }: { user: User }) {
     }, filtros.palavraChave ? 300 : 0);
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [router, tentativa, filtros, user.id]);
+
+  // O filtro usa os integrantes, mas a lista de conversas não depende dessa consulta.
+  useEffect(() => {
+    const controller = new AbortController();
+    listarMembrosChat(controller.signal)
+      .then(team => { if (!controller.signal.aborted) { setMembros(team); setErroMembros(false); } })
+      .catch((reason: unknown) => {
+        if (controller.signal.aborted) return;
+        if (reason instanceof ApiError && reason.status === 401) router.replace('/login');
+        else setErroMembros(true);
+      });
+    return () => controller.abort();
+  }, [criando, router]);
 
   async function carregarConversas() {
     if (!cursorLista || maisConversas || pesquisando) return;
@@ -235,7 +249,7 @@ export default function ConversasWorkspace({ user }: { user: User }) {
 
   async function criar(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!titulo.trim() || !participanteIds.length || busy) return;
+    if (!titulo.trim() || !participanteIds.length || !membros || erroMembros || busy) return;
     setBusy(true); setErro('');
     try {
       const nova = await criarConversa(titulo.trim(), participanteIds);
@@ -292,13 +306,21 @@ export default function ConversasWorkspace({ user }: { user: User }) {
 
   return <section className={`chats-layout${mostrarConversa ? ' show-conversation' : ''}`} aria-label="Conversas da equipe">
     <div className="chats-sidebar">
-      <div className="chats-sidebar-heading"><div><h2>Conversas</h2><span>{conversas.length} conversa{conversas.length === 1 ? '' : 's'}</span></div><button className="secondary" onClick={() => setCriando(value => !value)}><Plus size={17} /> Nova conversa</button></div>
+      <div className="chats-sidebar-heading"><div><h2>Conversas</h2><span>{conversas.length} conversa{conversas.length === 1 ? '' : 's'}</span></div><button className="secondary" onClick={() => {
+        if (!criando) { setMembros(null); setErroMembros(false); }
+        setCriando(!criando);
+      }}><Plus size={17} /> Nova conversa</button></div>
       {criando && <form className="chats-create" onSubmit={criar}>
         <label htmlFor="conversa-titulo">Assunto<input id="conversa-titulo" maxLength={160} required value={titulo} onChange={event => setTitulo(event.target.value)} placeholder="Ex.: Visita ao estabelecimento" /></label>
-        <fieldset><legend>Participantes</legend>{membros.length ? membros.map(member => <label key={member.id}><input type="checkbox" checked={participanteIds.includes(member.id)} onChange={() => alternarParticipante(member.id)} />{member.nome}</label>) : <p>Não há outros integrantes ativos nesta equipe.</p>}</fieldset>
-        <div className="chats-create-actions"><button className="primary" disabled={busy || !titulo.trim() || !participanteIds.length}>Criar conversa</button><button type="button" className="secondary" onClick={() => setCriando(false)}>Cancelar</button></div>
+        <fieldset><legend>Participantes</legend>
+          {erroMembros && <p role="alert">Não foi possível carregar os integrantes da equipe.</p>}
+          {!membros && !erroMembros && <output>Carregando integrantes…</output>}
+          {membros?.length === 0 && <p>Não há outros integrantes ativos nesta equipe.</p>}
+          {membros?.map(member => <label key={member.id}><input type="checkbox" checked={participanteIds.includes(member.id)} onChange={() => alternarParticipante(member.id)} />{member.nome}</label>)}
+        </fieldset>
+        <div className="chats-create-actions"><button className="primary" disabled={busy || !membros || erroMembros || !titulo.trim() || !participanteIds.length}>Criar conversa</button><button type="button" className="secondary" onClick={() => setCriando(false)}>Cancelar</button></div>
       </form>}
-      <ConversasFiltros conversas={conversas} selecionada={selecionadaId} onSelecionar={selecionar} filtros={filtros} onFiltros={setFiltros} membros={membros} carregando={pesquisando} />
+      <ConversasFiltros conversas={conversas} selecionada={selecionadaId} onSelecionar={selecionar} filtros={filtros} onFiltros={setFiltros} membros={membros ?? []} carregando={pesquisando} />
       {cursorLista && <button className="secondary" disabled={maisConversas || pesquisando} onClick={carregarConversas}>{maisConversas ? 'Carregandoââ‚¬¦' : 'Carregar mais conversas'}</button>}
       {listaExpandida && <button className="secondary" onClick={() => setTentativa(v => v+1)}>Atualizar lista</button>}
     </div>
