@@ -143,7 +143,7 @@ export default function ConversasWorkspace({ user }: { user: User }) {
 
   const listaCarregada = conversas !== null;
   useEffect(() => {
-    if (!listaCarregada || listaExpandida || pesquisando || !filtrosValidos(filtros)) return;
+    if (!listaCarregada || maisConversas || pesquisando || !filtrosValidos(filtros)) return;
     const controller = new AbortController();
     let timer: number;
 
@@ -155,13 +155,16 @@ export default function ConversasWorkspace({ user }: { user: User }) {
         const novas = pagina.resultados;
         // A resposta pode ter sido gerada antes da criação de uma conversa local.
         if (controller.signal.aborted || criacoesAntesDaConsulta !== criacoesLocais.current) return;
-        setCursorLista(pagina.proximo_cursor ?? null);
+        if (!listaExpandida) setCursorLista(pagina.proximo_cursor ?? null);
         setConversas(items => {
           const atuaisPorId = new Map(items?.map(item => [item.id, item]));
-          return novas.map(nova => {
+          const recentes = novas.map(nova => {
             const atual = atuaisPorId.get(nova.id);
+            atuaisPorId.delete(nova.id);
             return atual ? combinarConversa(atual, nova, user.id) : nova;
           });
+          // O cursor das páginas antigas continua de onde a pessoa parou.
+          return listaExpandida ? [...recentes, ...atuaisPorId.values()] : recentes;
         });
       } catch (reason) {
         if (!controller.signal.aborted && reason instanceof ApiError && reason.status === 401) {
@@ -174,7 +177,7 @@ export default function ConversasWorkspace({ user }: { user: User }) {
 
     timer = window.setTimeout(atualizarLista, 30000);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [listaCarregada, router, filtros, listaExpandida, pesquisando, user.id]);
+  }, [listaCarregada, router, filtros, listaExpandida, maisConversas, pesquisando, user.id]);
 
   const selecionada = aberta;
   const receberConversa = useCallback((nova: ConversaFiltravel) => {
@@ -185,6 +188,7 @@ export default function ConversasWorkspace({ user }: { user: User }) {
   function selecionar(id: number) {
     if (id === selecionadaId && mostrarConversa) return;
     noFim.current = true;
+    prepend.current = null;
     ultimaMensagem.current = undefined;
     setNovasMensagens(false);
     setErroAtualizacao('');
@@ -209,7 +213,7 @@ export default function ConversasWorkspace({ user }: { user: User }) {
       if (emCurso || controller.signal.aborted) return;
       window.clearTimeout(timer);
       emCurso = true;
-      setEstadoAtualizacao('Atualizando mensagensââ‚¬¦');
+      setEstadoAtualizacao('Atualizando mensagens…');
       try {
         let cursor: string | null = null;
         const apos = ultimoId;
@@ -332,7 +336,7 @@ export default function ConversasWorkspace({ user }: { user: User }) {
     setParticipanteIds(ids => ids.includes(id) ? ids.filter(item => item !== id) : [...ids, id]);
   }
 
-  if (!conversas && !erro) return <section className="chats-loading"><span className="spinner" /><p>Carregando conversasââ‚¬¦</p></section>;
+  if (!conversas && !erro) return <section className="chats-loading"><span className="spinner" /><p>Carregando conversas…</p></section>;
   if (!conversas) return <section className="chats-loading" role="alert"><p>{erro}</p><button className="secondary" onClick={() => { setErro(''); setTentativa(value => value + 1); }}>Tentar novamente</button></section>;
 
   return <section className={`chats-layout${mostrarConversa ? ' show-conversation' : ''}`} aria-label="Conversas da equipe">
@@ -352,7 +356,7 @@ export default function ConversasWorkspace({ user }: { user: User }) {
         <div className="chats-create-actions"><button className="primary" disabled={busy || !membros || erroMembros || !titulo.trim() || !participanteIds.length}>Criar conversa</button><button type="button" className="secondary" onClick={() => setCriando(false)}>Cancelar</button></div>
       </form>}
       <ConversasFiltros conversas={conversas} selecionada={selecionadaId} onSelecionar={selecionar} filtros={filtros} onFiltros={setFiltros} membros={membros ?? []} carregando={pesquisando} />
-      {cursorLista && <button className="secondary" disabled={maisConversas || pesquisando} onClick={carregarConversas}>{maisConversas ? 'Carregandoââ‚¬¦' : 'Carregar mais conversas'}</button>}
+      {cursorLista && <button className="secondary" disabled={maisConversas || pesquisando} onClick={carregarConversas}>{maisConversas ? 'Carregando…' : 'Carregar mais conversas'}</button>}
       {listaExpandida && <button className="secondary" onClick={() => setTentativa(v => v+1)}>Atualizar lista</button>}
     </div>
     <div className="chats-thread">
@@ -362,7 +366,7 @@ export default function ConversasWorkspace({ user }: { user: User }) {
         {erroLeitura && <div className="chats-error" role="alert">Não foi possível registrar a leitura. <button className="secondary" onClick={tentarLeitura}>Tentar novamente</button></div>}
         {erroAtualizacao && <div className="chats-error" role="alert">{erroAtualizacao} <button className="secondary" onClick={() => atualizarRef.current()}>Tentar atualizar novamente</button></div>}
         <form className="chats-composer" onSubmit={event => { event.preventDefault(); if (buscaHistorico.trim() === buscaAplicada) { atualizarRef.current(); return; } historicoVersao.current++; setCursorHistorico(null); setAberta(c => c ? { ...c, mensagens: [] } : null); setBuscaAplicada(buscaHistorico.trim()); }}><label htmlFor="busca-historico">Buscar no histórico</label><div><input id="busca-historico" type="search" maxLength={200} value={buscaHistorico} onChange={e => setBuscaHistorico(e.target.value)} /><button className="secondary">Buscar mensagens</button></div></form>
-        {cursorHistorico && <button className="secondary" disabled={maisMensagens} onClick={carregarHistorico}>{maisMensagens ? 'Carregandoââ‚¬¦' : 'Carregar mensagens anteriores'}</button>}
+        {cursorHistorico && <button className="secondary" disabled={maisMensagens} onClick={carregarHistorico}>{maisMensagens ? 'Carregando…' : 'Carregar mensagens anteriores'}</button>}
         <ol ref={listaRef} onScroll={() => { const lista = listaRef.current; if (lista) { noFim.current = lista.scrollHeight - lista.scrollTop - lista.clientHeight < 48; if (noFim.current) setNovasMensagens(false); } }} className="chats-messages" aria-label="Mensagens">{selecionada.mensagens.length ? selecionada.mensagens.map(message => <li key={message.id} className={message.autor_id === user.id ? 'mine' : ''}><strong>{message.autor_id === user.id ? 'Você' : message.autor_nome}</strong>{message.texto && <p>{message.texto}</p>}
           {message.anexo?.removido && <p>Anexo removido</p>}
           {message.anexo && !message.anexo.removido && <div className="chats-attachment">
@@ -384,8 +388,8 @@ export default function ConversasWorkspace({ user }: { user: User }) {
           <time dateTime={message.criada_em}>{horario(message.criada_em)}</time></li>) : <li className="chats-no-messages">Nenhuma mensagem ainda. Envie a primeira para iniciar a conversa.</li>}</ol>
         {novasMensagens && <button className="secondary" onClick={() => { const lista = listaRef.current; if (lista) lista.scrollTop = lista.scrollHeight; noFim.current = true; setNovasMensagens(false); }}>Ver novas mensagens</button>}
         {errosEnvio[selecionada.id] && <p className="chats-error" role="alert">{errosEnvio[selecionada.id]}</p>}
-        {enviandoId === selecionada.id && <output className="chats-sync">Enviando mensagemââ‚¬¦</output>}
-        <form className="chats-composer" onSubmit={enviar}><label htmlFor="mensagem-conversa">Mensagem</label><div><textarea id="mensagem-conversa" maxLength={4000} rows={2} value={rascunho} disabled={enviandoId === selecionada.id} onChange={event => setRascunhos(items => ({ ...items, [selecionada.id]: event.target.value }))} placeholder="Escreva uma mensagem para a equipe" /><button className="primary" disabled={enviandoId !== null || (!rascunho.trim() && !arquivo)} aria-label={errosEnvio[selecionada.id] ? "Tentar enviar novamente" : "Enviar mensagem"}><Send size={18} /><span>{enviandoId === selecionada.id ? "Enviandoââ‚¬¦" : errosEnvio[selecionada.id] ? "Tentar novamente" : "Enviar"}</span></button></div>
+        {enviandoId === selecionada.id && <output className="chats-sync">Enviando mensagem…</output>}
+        <form className="chats-composer" onSubmit={enviar}><label htmlFor="mensagem-conversa">Mensagem</label><div><textarea id="mensagem-conversa" maxLength={4000} rows={2} value={rascunho} disabled={enviandoId === selecionada.id} onChange={event => setRascunhos(items => ({ ...items, [selecionada.id]: event.target.value }))} placeholder="Escreva uma mensagem para a equipe" /><button className="primary" disabled={enviandoId !== null || (!rascunho.trim() && !arquivo)} aria-label={errosEnvio[selecionada.id] ? "Tentar enviar novamente" : "Enviar mensagem"}><Send size={18} /><span>{enviandoId === selecionada.id ? "Enviando…" : errosEnvio[selecionada.id] ? "Tentar novamente" : "Enviar"}</span></button></div>
           <div className="chats-attachment">
             <label htmlFor="arquivo-conversa">Anexar arquivo (PDF, JPEG ou PNG, até 10 MB)</label>
             <input id="arquivo-conversa" type="file" accept=".pdf,.jpg,.jpeg,.png" disabled={enviandoId === selecionada.id}
