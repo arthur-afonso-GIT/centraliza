@@ -40,7 +40,7 @@ test('preserva a citação no reenvio e abre a mensagem original paginada', asyn
   await expect(page.getByRole('alert')).toContainText('Seu texto foi preservado');
   await expect(page.getByText('Respondendo a Gestor de teste')).toBeVisible();
   await page.getByRole('button', { name: 'Tentar enviar novamente' }).click();
-  await expect(page.getByText('Vou confirmar o horário', { exact: true })).toHaveCount(1);
+  await expect(page.getByRole('list', { name: 'Mensagens' }).getByText('Vou confirmar o horário', { exact: true })).toHaveCount(1);
   expect(envios).toHaveLength(2);
   expect(envios[0].resposta_a_id).toBe(2);
   expect(envios[1]).toEqual(envios[0]);
