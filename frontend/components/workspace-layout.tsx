@@ -88,9 +88,13 @@ export default function WorkspaceLayout({
                 href={item.href}
                 aria-current={page === item.id ? 'page' : undefined}
                 aria-label={item.id === 'chats' && chat.total > 0 ? `${item.title}, ${descricaoNaoLidas}` : undefined}
-                onClick={() => {
+                onClick={(event) => {
                   setMenuOpen(false);
-                  if (menuOpen && page === item.id) menuButton.current?.focus();
+                  const abrirEmOutraAba = event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
+                  if (menuOpen && page === item.id && !abrirEmOutraAba) {
+                    event.preventDefault();
+                    menuButton.current?.focus();
+                  }
                 }}
               >
                 <ItemIcon size={20} />

@@ -78,4 +78,5 @@ test('foco acompanha a navegação e volta ao botão ao fechar o item atual', as
     .click();
   await expect(page.locator('#conteudo')).toBeFocused();
   await expect(page).toHaveTitle('Agenda | Centraliza VISAT');
+  await expect(page.locator('#conteudo')).toHaveCSS('outline-style', 'none');
 });

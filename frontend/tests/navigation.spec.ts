@@ -33,16 +33,17 @@ test('inspetor usa menu móvel por teclado e sem overflow', async ({ page }) => 
   await entrarComo(page, 'inspetor');
   await expect(page.getByRole('heading', { name: 'Olá, Inspetor.' })).toBeVisible();
   const menu = page.getByRole('button', { name: 'Abrir menu' });
+  const navegacao = page.getByRole('navigation', { name: 'Navegação principal' });
   await menu.focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('navigation')).toBeVisible();
+  await expect(navegacao).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(menu).toBeFocused();
-  await expect(page.getByRole('navigation')).toBeHidden();
+  await expect(navegacao).toBeHidden();
   await menu.click();
-  await page.getByRole('navigation').getByRole('link', { name: 'Demandas' }).click();
+  await navegacao.getByRole('link', { name: 'Demandas' }).click();
   await expect(page.getByRole('heading', { name: 'Demandas', exact: true })).toBeVisible();
-  await expect(page.getByRole('navigation')).toBeHidden();
+  await expect(navegacao).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
