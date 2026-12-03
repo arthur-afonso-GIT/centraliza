@@ -6,20 +6,13 @@ from django.core.exceptions import ValidationError
 from django.urls import reverse
 from rest_framework import serializers
 
+from chats.mencoes import membros_ativos
 from chats.models import Conversa, MensagemConversa
 from demandas.anexos import validar_arquivo
 from usuarios.models import Usuario
-from django.db.models import Q
 
 
 JANELA_ALTERACAO = timedelta(minutes=15)
-
-
-def membros_ativos(equipe_id):
-    return Usuario.objects.filter(is_active=True).filter(
-        Q(vinculos_equipe__equipe_id=equipe_id, vinculos_equipe__ativo=True)
-        | Q(equipe_id=equipe_id, vinculos_equipe__isnull=True)
-    ).distinct()
 
 
 class MembroChatSerializer(serializers.ModelSerializer):
@@ -30,7 +23,15 @@ class MembroChatSerializer(serializers.ModelSerializer):
         fields = ("id", "nome")
 
 
+class ParticipanteMencionavelSerializer(MembroChatSerializer):
+    identificador = serializers.CharField(source="username", read_only=True)
+
+    class Meta(MembroChatSerializer.Meta):
+        fields = ("id", "nome", "identificador")
+
+
 class MensagemSerializer(serializers.ModelSerializer):
+    mencoes = serializers.SerializerMethodField()
     anexo = serializers.SerializerMethodField()
     alteravel_ate = serializers.SerializerMethodField()
     autor_id = serializers.IntegerField(read_only=True)
@@ -41,8 +42,16 @@ class MensagemSerializer(serializers.ModelSerializer):
         model = MensagemConversa
         fields = (
             "id", "texto", "criada_em", "autor_id", "autor_nome", "resposta_a", "anexo",
-            "versao", "editada_em", "removida_em", "alteravel_ate",
+            "versao", "editada_em", "removida_em", "alteravel_ate", "mencoes",
         )
+
+    def get_mencoes(self, obj):
+        if obj.removida_em:
+            return []
+        return [
+            {"usuario_id": m.usuario_id, "inicio": m.inicio, "fim": m.inicio + m.fim_original - m.inicio_original}
+            for m in obj.mencoes.all() if m.inicio is not None
+        ]
 
     def get_alteravel_ate(self, obj):
         return obj.criada_em + JANELA_ALTERACAO
@@ -131,7 +140,18 @@ class EditarMensagemSerializer(VersaoMensagemSerializer):
     texto = serializers.CharField(max_length=4000, trim_whitespace=True)
 
 
+class MencaoSerializer(serializers.Serializer):
+    usuario_id = serializers.IntegerField(min_value=1, max_value=9223372036854775807)
+    inicio = serializers.IntegerField(min_value=0, max_value=3999)
+    fim = serializers.IntegerField(min_value=1, max_value=4000)
+
+
 class CriarMensagemSerializer(serializers.Serializer):
+    mencoes = serializers.JSONField(required=False, default=list)
+
+    def validate_mencoes(self, valor):
+        campo = MencaoSerializer(many=True, max_length=50)
+        return sorted(campo.run_validation(valor), key=lambda m: m["inicio"])
     client_id = serializers.UUIDField(required=False)
     texto = serializers.CharField(max_length=4000, trim_whitespace=True, required=False, allow_blank=True)
     arquivo = serializers.FileField(required=False, max_length=255)
@@ -144,6 +164,11 @@ class CriarMensagemSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         attrs.setdefault("texto", "")
+        fim_anterior = 0
+        for mencao in attrs["mencoes"]:
+            if not fim_anterior <= mencao["inicio"] < mencao["fim"] <= len(attrs["texto"]):
+                raise serializers.ValidationError({"mencoes": "Selecione menções válidas no texto."})
+            fim_anterior = mencao["fim"]
         arquivo = attrs.get("arquivo")
         if not arquivo:
             if not attrs["texto"]:

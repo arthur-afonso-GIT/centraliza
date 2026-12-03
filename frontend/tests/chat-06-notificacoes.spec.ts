@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { entrarComo, instalarApi } from './support/api';
 
-type Notificacoes = { total: number; conversas: Array<{ id: number; titulo: string; nao_lidas: number; ultima_mensagem: { id: number; autor_nome: string; criada_em: string } }> };
+import type { NotificacoesChat as Notificacoes } from '../lib/conversas';
 
 const conversa = (naoLidas: number, ultimaId: number, autor = 'Gestor de teste') => ({
   id: 1, titulo: 'Visita técnica', nao_lidas: naoLidas,
@@ -25,7 +25,8 @@ async function prepararChat(page: Page, inicial: Notificacoes) {
     const item = {
       id: 1, titulo: 'Visita técnica', criada_em: '2026-11-18T12:00:00Z', atualizada_em: '2026-11-18T12:10:00Z',
       participantes: [{ id: 1, nome: 'Gestor de teste' }, { id: 2, nome: 'Inspetor de teste' }],
-      mensagens: [{ id: 11, texto: 'Conteúdo da mensagem', criada_em: '2026-11-18T12:10:00Z', autor_id: 1, autor_nome: 'Gestor de teste' }],
+      mensagens: [{ id: 11, texto: 'Conteúdo da mensagem', criada_em: '2026-11-18T12:10:00Z', autor_id: 1, autor_nome: 'Gestor de teste',
+        mencoes: estado.dados.conversas[0]?.mencao ? [{ usuario_id: 2, inicio: 0, fim: 8 }] : [] }],
       ultima_mensagem_lida_id: estado.cursor, nao_lidas: estado.cursor >= 11 ? 0 : 1,
     };
     if (path === '/api/conversas/') return route.fulfill({ json: { resultados: [item] } });
@@ -67,6 +68,20 @@ test('avisa nova mensagem fora do chat com autor e conversa e abre a conversa', 
   await expect(page.getByRole('list', { name: 'Mensagens' })).toContainText('Conteúdo da mensagem');
   await expect.poll(() => estado.cursor).toBe(11);
   await expect(linkChats(page).locator('.nav-count')).toHaveCount(0);
+});
+
+test('mostra um único aviso de menção e foca a mensagem alvo', async ({ page }) => {
+  const item = conversa(2, 12);
+  await prepararChat(page, { total: 2, conversas: [{ ...item, mencao: { ...item.ultima_mensagem, id: 11 } }] });
+  await entrarComo(page, 'inspetor');
+  await page.goto('/agenda');
+  const avisos = page.locator('.chat-aviso');
+  await expect(avisos).toHaveCount(1);
+  await expect(avisos).toContainText('Mencionou você');
+  await expect(avisos).not.toContainText('Conteúdo da mensagem');
+  await avisos.getByRole('link', { name: 'Abrir conversa' }).click();
+  await expect(page).toHaveURL(/\/chats\?conversa=1&mensagem=11$/);
+  await expect(page.locator('[data-mensagem-id="11"]')).toBeFocused();
 });
 
 test('não repete o aviso ao trocar de tela e permite dispensá-lo', async ({ page }) => {

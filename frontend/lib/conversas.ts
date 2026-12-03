@@ -1,5 +1,5 @@
 import { ApiError, csrfToken } from './auth';
-import type { ConversaFiltravel, MensagemConversa, ParticipanteConversa, FiltrosConversa } from './conversas-filtros';
+import type { ConversaFiltravel, MencaoMensagem, MensagemConversa, ParticipanteConversa, FiltrosConversa } from './conversas-filtros';
 
 async function resposta<T>(response: Response): Promise<T> {
   if (response.ok) return response.json() as Promise<T>;
@@ -53,7 +53,7 @@ export async function obterConversa(conversaId: number, signal?: AbortSignal, co
   return resposta<ConversaFiltravel>(await fetch(`/api/conversas/${conversaId}/${parametros(consulta)}`, { credentials: 'same-origin', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000) }));
 }
 
-export async function enviarMensagem(conversaId: number, texto: string, clientId: string, { arquivo, respostaA }: { arquivo?: File; respostaA?: number } = {}) {
+export async function enviarMensagem(conversaId: number, texto: string, clientId: string, { arquivo, respostaA, mencoes }: { arquivo?: File; respostaA?: number; mencoes?: MencaoMensagem[] } = {}) {
   const token = await csrfToken();
   const dados = { texto, client_id: clientId, resposta_a_id: respostaA };
   const headers: Record<string, string> = { 'X-CSRFToken': token };
@@ -64,9 +64,10 @@ export async function enviarMensagem(conversaId: number, texto: string, clientId
     body.set('client_id', dados.client_id);
     body.set('arquivo', arquivo);
     if (respostaA !== undefined) body.set('resposta_a_id', String(respostaA));
+    if (mencoes?.length) body.set('mencoes', JSON.stringify(mencoes));
   } else {
     headers['Content-Type'] = 'application/json';
-    body = JSON.stringify(dados);
+    body = JSON.stringify({ ...dados, mencoes: mencoes?.length ? mencoes : undefined });
   }
   return resposta<MensagemConversa>(await fetch(`/api/conversas/${conversaId}/mensagens/`, {
     method: 'POST', credentials: 'same-origin', headers, body, signal: AbortSignal.timeout(15000),
@@ -102,6 +103,7 @@ export type ConversaNotificada = {
   titulo: string;
   nao_lidas: number;
   ultima_mensagem: { id: number; autor_nome: string; criada_em: string };
+  mencao?: { id: number; autor_nome: string; criada_em: string };
 };
 export type NotificacoesChat = { total: number; conversas: ConversaNotificada[] };
 

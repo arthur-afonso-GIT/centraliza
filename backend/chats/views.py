@@ -1,5 +1,5 @@
 from django.db import transaction
-from django.db.models import Case, CharField, Count, F, OuterRef, Q, Subquery, Value, When
+from django.db.models import Case, CharField, Count, Exists, F, OuterRef, Q, Subquery, Value, When
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -7,12 +7,13 @@ from rest_framework import exceptions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from chats.models import AlteracaoMensagem, AnexoConversa, Conversa, LeituraConversa, MensagemConversa
+from chats.mencoes import atualizar_mencoes, criar_mencoes, membros_ativos, mencoes_originais, mencionaveis
+from chats.models import AlteracaoMensagem, AnexoConversa, Conversa, LeituraConversa, MencaoMensagem, MensagemConversa
 from chats.pesquisa import parametros, filtrar_conversas, filtrar_mensagens, paginar
 from chats.serializers import (
     JANELA_ALTERACAO, CriarConversaSerializer, CriarMensagemSerializer, EditarMensagemSerializer,
     MarcarLeituraSerializer, MembroChatSerializer, MensagemSerializer, ResumoConversaSerializer,
-    VersaoMensagemSerializer, membros_ativos,
+    ParticipanteMencionavelSerializer, VersaoMensagemSerializer,
 )
 from demandas.anexos import baixar_arquivo
 from usuarios.models import VinculoEquipe
@@ -56,7 +57,8 @@ def conversa_para_escrita(user, pk):
 
 
 def pagina_mensagens(request, conversa, p):
-    qs = filtrar_mensagens(conversa.mensagens.select_related("autor", "anexo", "resposta_a__autor"), p)
+    mensagens = conversa.mensagens.select_related("autor", "anexo", "resposta_a__autor").prefetch_related("mencoes")
+    qs = filtrar_mensagens(mensagens, p)
     if "ancora" in p:
         ancora = get_object_or_404(conversa.mensagens, pk=p["ancora"])
         qs = qs.filter(Q(criada_em__lt=ancora.criada_em) | Q(criada_em=ancora.criada_em, id__lte=ancora.pk))
@@ -111,12 +113,15 @@ class ConversaDetailView(APIView):
             cursor_alteracoes = lote[-1][0] if lote else apos
             mensagens_alteradas = list(conversa.mensagens.filter(
                 pk__in={mensagem_id for _, mensagem_id in lote},
-            ).select_related("autor", "anexo", "resposta_a__autor"))
+            ).select_related("autor", "anexo", "resposta_a__autor").prefetch_related("mencoes"))
         page = pagina_mensagens(request, conversa, p)
         return Response({
             **ResumoConversaSerializer(conversa).data, "mensagens": page["resultados"],
             "proximo_cursor": page["proximo_cursor"], "cursor_alteracoes": cursor_alteracoes,
             "mensagens_alteradas": MensagemSerializer(mensagens_alteradas, many=True).data,
+            "mencionaveis": ParticipanteMencionavelSerializer(
+                mencionaveis(conversa, request.user.pk).order_by("first_name", "last_name", "username"), many=True,
+            ).data,
         })
 
 
@@ -137,6 +142,7 @@ class MensagemListView(APIView):
                 dados = serializer.validated_data
                 client_id = dados.get("client_id")
                 resposta_a_id = dados.get("resposta_a_id")
+                mencoes = dados["mencoes"]
                 metadados = dados.get("metadados_anexo", {})
                 if client_id:
                     existente = MensagemConversa.objects.select_related("anexo").filter(
@@ -152,13 +158,15 @@ class MensagemListView(APIView):
                         if existente.versao:
                             texto_original = existente.alteracoes.get(versao=1).texto_anterior
                         if (texto_original != dados["texto"] or existente.resposta_a_id != resposta_a_id
-                                or bool(anterior) != bool(metadados) or not mesmos_metadados):
+                                or bool(anterior) != bool(metadados) or not mesmos_metadados
+                                or mencoes_originais(existente) != mencoes):
                             return Response({"detail": "Identificador já utilizado para outra mensagem."}, status=status.HTTP_409_CONFLICT)
                         return Response(MensagemSerializer(existente).data)
                 mensagem = MensagemConversa.objects.create(
                     conversa=conversa, autor=request.user, texto=dados["texto"],
                     client_id=client_id, resposta_a_id=resposta_a_id,
                 )
+                criar_mencoes(mensagem, mencoes)
                 if metadados:
                     anexo = AnexoConversa(mensagem=mensagem, **metadados)
                     anexo.arquivo.save(dados["arquivo"].name, dados["arquivo"], save=False)
@@ -207,6 +215,7 @@ class MensagemDetailView(APIView):
             conversa=conversa, mensagem=mensagem, autor=request.user, tipo=tipo,
             versao=mensagem.versao + 1, texto_anterior=mensagem.texto, criada_em=agora,
         )
+        atualizar_mencoes(mensagem, texto)
         mensagem.versao += 1
         mensagem.texto = texto
         if edicao:
@@ -274,27 +283,33 @@ class NotificacoesChatView(APIView):
         cursor = Coalesce(Subquery(
             LeituraConversa.objects.filter(conversa=OuterRef("conversa"), usuario=user).values("ultima_mensagem_lida_id")[:1]
         ), Value(0))
+        mencoes_usuario = MencaoMensagem.objects.filter(
+            mensagem_id=OuterRef("pk"), usuario=user, inicio__isnull=False,
+        )
         # Mesma regra das não lidas do CHAT-03: depois do cursor e de outra pessoa.
         novas = (
             MensagemConversa.objects.filter(conversa__in=conversas_permitidas(user).values("pk"))
             .exclude(autor=user).annotate(cursor=cursor).filter(id__gt=F("cursor"))
-            .order_by().values_list("conversa_id", "id")
+            .annotate(mencionou=Exists(mencoes_usuario))
+            .order_by().values_list("conversa_id", "id", "mencionou")
         )
         por_conversa = {}
-        for conversa_id, mensagem_id in novas:
-            total, ultima = por_conversa.get(conversa_id, (0, 0))
-            por_conversa[conversa_id] = (total + 1, max(ultima, mensagem_id))
-        ultimas = MensagemConversa.objects.select_related("autor", "conversa").in_bulk(
-            [ultima for _, ultima in por_conversa.values()]
-        )
+        for conversa_id, mensagem_id, mencionou in novas:
+            total, ultima, mencao = por_conversa.get(conversa_id, (0, 0, 0))
+            por_conversa[conversa_id] = (total + 1, max(ultima, mensagem_id), max(mencao, mensagem_id if mencionou else 0))
+        ids = {id_ for _, ultima, mencao in por_conversa.values() for id_ in (ultima, mencao) if id_}
+        ultimas = MensagemConversa.objects.select_related("autor", "conversa").in_bulk(ids)
+
+        def resumo(id_):
+            mensagem = ultimas[id_]
+            return {"id": id_, "autor_nome": mensagem.autor.nome, "criada_em": mensagem.criada_em}
         conversas = sorted((
             {
                 "id": conversa_id, "titulo": ultimas[ultima].conversa.titulo, "nao_lidas": total,
                 # Sem o texto: o aviso pode aparecer em telas compartilhadas.
-                "ultima_mensagem": {
-                    "id": ultima, "autor_nome": ultimas[ultima].autor.nome, "criada_em": ultimas[ultima].criada_em,
-                },
+                "ultima_mensagem": resumo(ultima),
+                **({"mencao": resumo(mencao)} if mencao else {}),
             }
-            for conversa_id, (total, ultima) in por_conversa.items()
+            for conversa_id, (total, ultima, mencao) in por_conversa.items()
         ), key=lambda item: item["ultima_mensagem"]["id"], reverse=True)
         return Response({"total": sum(item["nao_lidas"] for item in conversas), "conversas": conversas})

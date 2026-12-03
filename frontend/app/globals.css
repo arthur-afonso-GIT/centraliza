@@ -167,6 +167,14 @@ p { line-height: 1.65; }
 .chats-message-actions > div, .chats-message-actions form > div { display: flex; flex-wrap: wrap; gap: 6px; }
 .chats-message-actions form { display: grid; gap: 6px; margin-block: 8px; }
 .chats-message-actions textarea { width: 100%; min-width: 0; padding: 6px; font: inherit; }
+.chats-mentions-editor { position: relative; flex: 1; min-width: 0; }
+.chats-mentions-list { position: absolute; z-index: 5; bottom: 100%; left: 0; right: 0; max-height: 190px; overflow: auto; border: 1px solid var(--visat-border); border-radius: 6px; background: #fff; }
+.chats-composer .chats-mentions-list button { display: flex; flex-wrap: wrap; gap: 4px 10px; width: 100%; min-height: 44px; text-align: left; color: var(--visat-graphite); }
+.chats-composer .chats-mentions-list button span { display: inline; overflow-wrap: anywhere; }
+.chats-mentions-list button[aria-selected="true"], .chats-mentions-list button:hover { background: var(--visat-soft); }
+.chats-mention { color: var(--visat-graphite); background: var(--visat-soft); font-weight: 650; border-radius: 3px; }
+.chats-mention.mine { text-decoration: underline; }
+.chats-mention-label { display: block; font-weight: 650; }
 .chats-message-edited { display: block; color: var(--visat-muted); font-size: 11px; }
 .chats-composer { border-top: 1px solid var(--visat-border); padding: 16px 20px; }.chats-composer > div { display: flex; gap: 10px; margin-top: 7px; align-items: stretch; }.chats-composer textarea { resize: vertical; }.chats-composer button { padding: 10px 16px; }
 .chats-blank, .chats-loading { display: grid; place-content: center; justify-items: center; text-align: center; gap: 8px; flex: 1; padding: 24px; color: var(--visat-muted); }.chats-blank h2 { margin: 0; color: var(--visat-graphite); font-size: 19px; }.chats-blank p, .chats-loading p { margin: 0; max-width: 350px; }

@@ -38,6 +38,21 @@ class MensagemConversa(models.Model):
         indexes = [models.Index(fields=("conversa", "criada_em", "id"), name="mensagem_conversa_data")]
 
 
+class MencaoMensagem(models.Model):
+    mensagem = models.ForeignKey(MensagemConversa, on_delete=models.CASCADE, related_name="mencoes")
+    usuario = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    inicio_original = models.PositiveSmallIntegerField()
+    fim_original = models.PositiveSmallIntegerField()
+    inicio = models.PositiveSmallIntegerField(null=True)
+
+    class Meta:
+        ordering = ("inicio_original",)
+        constraints = [
+            models.UniqueConstraint(fields=["mensagem", "inicio_original"], name="mencao_inicio_unico"),
+        ]
+        indexes = [models.Index(fields=["usuario", "mensagem"], name="mencao_usuario_mensagem")]
+
+
 class AlteracaoMensagem(models.Model):
     class Tipo(models.TextChoices):
         EDICAO = "edicao", "Edição"

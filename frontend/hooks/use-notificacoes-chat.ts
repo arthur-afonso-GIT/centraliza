@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { EVENTO_LEITURA_CHAT, obterNotificacoesChat, type ConversaNotificada } from '../lib/conversas';
 
 const INTERVALO = 30000;
@@ -19,6 +19,7 @@ function gravarAvisado(chave: string, id: number) {
 export function useNotificacoesChat(usuarioId: number, alertar: boolean) {
   const [total, setTotal] = useState(0);
   const [avisos, setAvisos] = useState<ConversaNotificada[]>([]);
+  const mencoesAvisadas = useRef(new Map<string, number>());
 
   useEffect(() => {
     const chave = `centraliza_chat_avisado_${usuarioId}`;
@@ -31,25 +32,54 @@ export function useNotificacoesChat(usuarioId: number, alertar: boolean) {
       // Em segundo plano não consulta; retoma quando a aba volta a ficar visível.
       if (!ativo || document.visibilityState !== 'visible') return;
       controller?.abort();
-      controller = new AbortController();
+      const pedido = new AbortController();
+      controller = pedido;
       try {
-        const dados = await obterNotificacoesChat(controller.signal);
-        if (!ativo) return;
+        const dados = await obterNotificacoesChat(pedido.signal);
+        if (!ativo || pedido.signal.aborted) return;
         setTotal(dados.total);
         const maior = Math.max(0, ...dados.conversas.map(item => item.ultima_mensagem.id));
         const avisado = lerAvisado(chave);
-        // Na primeira consulta da sessão, mensagens antigas aparecem só no contador.
+        // Menções ainda não lidas podem aparecer na primeira consulta. As demais seguem o aviso existente.
+        const chaveMencao = (conversaId: number) => `${chave}_mencao_${conversaId}`;
+        const mencoesNovas = alertar ? dados.conversas.filter(item => {
+          const chaveDaConversa = chaveMencao(item.id);
+          const ultimaMencao = mencoesAvisadas.current.get(chaveDaConversa) ?? lerAvisado(chaveDaConversa) ?? 0;
+          return item.mencao && item.mencao.id > ultimaMencao;
+        }).slice(0, MAXIMO_AVISOS) : [];
+        for (const item of mencoesNovas) {
+          const id = item.mencao!.id;
+          const chaveDaConversa = chaveMencao(item.id);
+          mencoesAvisadas.current.set(chaveDaConversa, id);
+          gravarAvisado(chaveDaConversa, id);
+        }
         const novas = avisado === null ? [] : dados.conversas.filter(item => item.ultima_mensagem.id > avisado);
         if (avisado === null || maior > avisado) gravarAvisado(chave, Math.max(maior, avisado ?? 0));
         setAvisos(atuais => {
-          const pendentes = atuais.filter(aviso => dados.conversas.some(item => item.id === aviso.id));
-          if (!alertar || !novas.length) return pendentes;
-          return [...novas, ...pendentes.filter(aviso => !novas.some(item => item.id === aviso.id))].slice(0, MAXIMO_AVISOS);
+          if (!alertar) return [];
+          const porId = new Map(dados.conversas.map(item => [item.id, item]));
+          const exibidos = new Map(mencoesNovas.map(item => [item.id, item]));
+          for (const item of atuais) {
+            const atual = porId.get(item.id);
+            if (atual && !exibidos.has(item.id) && item.mencao && item.mencao.id === atual.mencao?.id) {
+              exibidos.set(item.id, atual);
+            }
+          }
+          const comuns = [...novas, ...atuais.filter(item => !item.mencao)];
+          for (const item of comuns) {
+            const atual = porId.get(item.id);
+            if (atual && !exibidos.has(item.id)) {
+              exibidos.set(item.id, { ...atual, mencao: undefined });
+            }
+          }
+          return [...exibidos.values()].slice(0, MAXIMO_AVISOS);
         });
       } catch {
         // Falhas e sessão expirada mantêm o último contador; a sessão trata o redirecionamento.
       } finally {
-        if (ativo && document.visibilityState === 'visible') timer = window.setTimeout(consultar, INTERVALO);
+        if (ativo && controller === pedido && document.visibilityState === 'visible') {
+          timer = window.setTimeout(consultar, INTERVALO);
+        }
       }
     }
 
