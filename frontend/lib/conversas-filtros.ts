@@ -4,7 +4,18 @@ export type AnexoConversa =
   | { id: number; removido: true }
   | { id: number; removido?: false; nome_original: string; tamanho: number; download_url: string };
 
-export type MensagemConversa = { id: number; texto: string; criada_em: string; autor_id: number; autor_nome: string; anexo?: AnexoConversa | null };
+export type MensagemConversa = {
+  id: number;
+  texto: string;
+  criada_em: string;
+  autor_id: number;
+  autor_nome: string;
+  anexo?: AnexoConversa | null;
+  versao?: number;
+  editada_em?: string | null;
+  removida_em?: string | null;
+  alteravel_ate?: string;
+};
 export type ConversaFiltravel = {
   id: number;
   titulo: string;
@@ -16,6 +27,8 @@ export type ConversaFiltravel = {
   nao_lidas?: number;
   ultima_mensagem?: string | null;
   proximo_cursor?: string | null;
+  cursor_alteracoes?: number;
+  mensagens_alteradas?: MensagemConversa[];
 };
 export type FiltrosConversa = {
   palavraChave?: string;

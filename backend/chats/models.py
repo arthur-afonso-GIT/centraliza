@@ -27,11 +27,34 @@ class MensagemConversa(models.Model):
     texto = models.CharField(max_length=4000)
     client_id = models.UUIDField(null=True, blank=True)
     criada_em = models.DateTimeField(auto_now_add=True)
+    versao = models.PositiveIntegerField(default=0)
+    editada_em = models.DateTimeField(null=True, blank=True)
+    removida_em = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ("criada_em", "id")
         constraints = [models.UniqueConstraint(fields=("conversa", "autor", "client_id"), name="mensagem_envio_unico")]
         indexes = [models.Index(fields=("conversa", "criada_em", "id"), name="mensagem_conversa_data")]
+
+
+class AlteracaoMensagem(models.Model):
+    class Tipo(models.TextChoices):
+        EDICAO = "edicao", "Edição"
+        REMOCAO = "remocao", "Remoção"
+
+    conversa = models.ForeignKey(Conversa, on_delete=models.PROTECT, related_name="alteracoes_mensagens")
+    mensagem = models.ForeignKey(MensagemConversa, on_delete=models.PROTECT, related_name="alteracoes")
+    autor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    tipo = models.CharField(max_length=7, choices=Tipo.choices)
+    versao = models.PositiveIntegerField()
+    texto_anterior = models.CharField(max_length=4000)
+    criada_em = models.DateTimeField()
+
+    class Meta:
+        indexes = [models.Index(fields=["conversa", "id"], name="alteracao_conversa_cursor")]
+        constraints = [
+            models.UniqueConstraint(fields=["mensagem", "versao"], name="alteracao_mensagem_versao_unica"),
+        ]
 
 
 def caminho_anexo_conversa(instance, filename):

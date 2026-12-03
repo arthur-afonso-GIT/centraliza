@@ -9,7 +9,7 @@ async function resposta<T>(response: Response): Promise<T> {
 }
 
 export type Pagina<T> = { resultados: T[]; proximo_cursor: string | null };
-export type ConsultaChat = FiltrosConversa & { cursor?: string | null; apos?: number };
+export type ConsultaChat = FiltrosConversa & { cursor?: string | null; apos?: number; alteracoesApos?: number };
 function parametros(f: ConsultaChat = {}) {
   const p = new URLSearchParams();
   if (f.palavraChave?.trim()) p.set('palavra', f.palavraChave.trim());
@@ -18,6 +18,7 @@ function parametros(f: ConsultaChat = {}) {
   if (f.participanteId) p.set('participante', String(f.participanteId));
   if (f.cursor) p.set('cursor', f.cursor);
   if (f.apos !== undefined) p.set('apos', String(f.apos));
+  if (f.alteracoesApos !== undefined) p.set('alteracoes_apos', String(f.alteracoesApos));
   return p.size ? `?${p}` : '';
 }
 export async function listarConversas(signal?: AbortSignal, filtros: ConsultaChat = {}) {
@@ -68,6 +69,22 @@ export async function enviarMensagem(conversaId: number, texto: string, clientId
   return resposta<MensagemConversa>(await fetch(`/api/conversas/${conversaId}/mensagens/`, {
     method: 'POST', credentials: 'same-origin', headers, body, signal: AbortSignal.timeout(15000),
   }));
+}
+
+export async function alterarMensagem(conversaId: number, mensagemId: number, versao: number, texto?: string) {
+  const token = await csrfToken();
+  const response = await fetch(`/api/conversas/${conversaId}/mensagens/${mensagemId}/`, {
+    method: texto === undefined ? 'DELETE' : 'PATCH',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': token },
+    body: JSON.stringify({ versao, texto }),
+    signal: AbortSignal.timeout(15000),
+  });
+  if (response.status === 409) {
+    const conflito = await response.json() as { mensagem: MensagemConversa; detail: string };
+    return { mensagem: conflito.mensagem, erro: conflito.detail };
+  }
+  return { mensagem: await resposta<MensagemConversa>(response), erro: '' };
 }
 
 export async function removerAnexoConversa(conversaId: number, anexoId: number) {
