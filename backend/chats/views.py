@@ -7,11 +7,12 @@ from rest_framework import exceptions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from chats.models import AnexoConversa, Conversa, LeituraConversa, MensagemConversa
+from chats.models import AlteracaoMensagem, AnexoConversa, Conversa, LeituraConversa, MensagemConversa
 from chats.pesquisa import parametros, filtrar_conversas, filtrar_mensagens, paginar
 from chats.serializers import (
-    CriarConversaSerializer, CriarMensagemSerializer, MarcarLeituraSerializer,
-    MembroChatSerializer, MensagemSerializer, ResumoConversaSerializer, membros_ativos,
+    JANELA_ALTERACAO, CriarConversaSerializer, CriarMensagemSerializer, EditarMensagemSerializer,
+    MarcarLeituraSerializer, MembroChatSerializer, MensagemSerializer, ResumoConversaSerializer,
+    VersaoMensagemSerializer, membros_ativos,
 )
 from demandas.anexos import baixar_arquivo
 from usuarios.models import VinculoEquipe
@@ -40,7 +41,11 @@ def conversa_completa(queryset, user):
         nao_lidas=Coalesce(Subquery(novas), Value(0)),
         ultima_mensagem=Subquery(MensagemConversa.objects.filter(conversa_id=OuterRef("pk"))
                                 .order_by("-criada_em", "-id").annotate(
-                                    resumo=Case(When(texto="", then=Value("Anexo")), default=F("texto"), output_field=CharField()),
+                                    resumo=Case(
+                                        When(removida_em__isnull=False, then=Value("Mensagem removida")),
+                                        When(texto="", then=Value("Anexo")),
+                                        default=F("texto"), output_field=CharField(),
+                                    ),
                                 ).values("resumo")[:1]),
     )
 
@@ -94,14 +99,33 @@ class ConversaListView(APIView):
 class ConversaDetailView(APIView):
     def get(self, request, pk):
         conversa = get_object_or_404(conversa_completa(conversas_permitidas(request.user), request.user), pk=pk)
-        page = pagina_mensagens(request, conversa, parametros(request))
-        return Response({**ResumoConversaSerializer(conversa).data, "mensagens": page["resultados"], "proximo_cursor": page["proximo_cursor"]})
+        p = parametros(request)
+        apos = p.pop("alteracoes_apos", None)
+        alteracoes = conversa.alteracoes_mensagens
+        mensagens_alteradas = []
+        if apos is None:
+            # Capture o cursor antes de ler as mensagens para não perder uma alteração concorrente.
+            cursor_alteracoes = alteracoes.order_by("-id").values_list("id", flat=True).first() or 0
+        else:
+            lote = list(alteracoes.filter(id__gt=apos).order_by("id").values_list("id", "mensagem_id")[:100])
+            cursor_alteracoes = lote[-1][0] if lote else apos
+            mensagens_alteradas = list(conversa.mensagens.filter(
+                pk__in={mensagem_id for _, mensagem_id in lote},
+            ).select_related("autor", "anexo", "resposta_a__autor"))
+        page = pagina_mensagens(request, conversa, p)
+        return Response({
+            **ResumoConversaSerializer(conversa).data, "mensagens": page["resultados"],
+            "proximo_cursor": page["proximo_cursor"], "cursor_alteracoes": cursor_alteracoes,
+            "mensagens_alteradas": MensagemSerializer(mensagens_alteradas, many=True).data,
+        })
 
 
 class MensagemListView(APIView):
     def get(self, request, pk):
         conversa = get_object_or_404(conversas_permitidas(request.user), pk=pk)
-        return Response(pagina_mensagens(request, conversa, parametros(request)))
+        p = parametros(request)
+        p.pop("alteracoes_apos", None)
+        return Response(pagina_mensagens(request, conversa, p))
 
     def post(self, request, pk):
         anexo = None
@@ -124,7 +148,10 @@ class MensagemListView(APIView):
                             all(getattr(anterior, chave) == valor for chave, valor in metadados.items())
                             if anterior else not metadados
                         )
-                        if (existente.texto != dados["texto"] or existente.resposta_a_id != resposta_a_id
+                        texto_original = existente.texto
+                        if existente.versao:
+                            texto_original = existente.alteracoes.get(versao=1).texto_anterior
+                        if (texto_original != dados["texto"] or existente.resposta_a_id != resposta_a_id
                                 or bool(anterior) != bool(metadados) or not mesmos_metadados):
                             return Response({"detail": "Identificador já utilizado para outra mensagem."}, status=status.HTTP_409_CONFLICT)
                         return Response(MensagemSerializer(existente).data)
@@ -145,11 +172,61 @@ class MensagemListView(APIView):
         return Response(dados_resposta, status=status.HTTP_201_CREATED)
 
 
+class MensagemDetailView(APIView):
+    def patch(self, request, pk, mensagem_id):
+        return self.alterar(request, pk, mensagem_id, AlteracaoMensagem.Tipo.EDICAO)
+
+    def delete(self, request, pk, mensagem_id):
+        return self.alterar(request, pk, mensagem_id, AlteracaoMensagem.Tipo.REMOCAO)
+
+    @transaction.atomic
+    def alterar(self, request, pk, mensagem_id, tipo):
+        conversa = conversa_para_escrita(request.user, pk)
+        mensagens = conversa.mensagens.select_related("autor", "anexo", "resposta_a__autor")
+        mensagem = get_object_or_404(mensagens, pk=mensagem_id)
+        if mensagem.autor_id != request.user.pk:
+            raise exceptions.PermissionDenied("Somente quem enviou pode alterar esta mensagem.")
+
+        edicao = tipo == AlteracaoMensagem.Tipo.EDICAO
+        serializer = (EditarMensagemSerializer if edicao else VersaoMensagemSerializer)(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        dados = serializer.validated_data
+        if mensagem.removida_em or mensagem.versao != dados["versao"]:
+            return Response({
+                "detail": "A mensagem mudou. Revise a versão atual antes de tentar de novo.",
+                "mensagem": MensagemSerializer(mensagem).data,
+            }, status=status.HTTP_409_CONFLICT)
+        agora = timezone.now()
+        if agora >= mensagem.criada_em + JANELA_ALTERACAO:
+            raise exceptions.PermissionDenied("O prazo de 15 minutos para alterar esta mensagem terminou.")
+
+        texto = dados["texto"] if edicao else ""
+        if edicao and texto == mensagem.texto:
+            return Response(MensagemSerializer(mensagem).data)
+        AlteracaoMensagem.objects.create(
+            conversa=conversa, mensagem=mensagem, autor=request.user, tipo=tipo,
+            versao=mensagem.versao + 1, texto_anterior=mensagem.texto, criada_em=agora,
+        )
+        mensagem.versao += 1
+        mensagem.texto = texto
+        if edicao:
+            mensagem.editada_em = agora
+            mensagem.save(update_fields=["texto", "versao", "editada_em"])
+        else:
+            mensagem.removida_em = agora
+            mensagem.save(update_fields=["texto", "versao", "removida_em"])
+            AnexoConversa.objects.filter(mensagem=mensagem, removido_em__isnull=True).update(
+                removido_em=agora, removido_por=request.user,
+            )
+        return Response(MensagemSerializer(mensagem).data)
+
+
 class ConversaAnexoView(APIView):
     def get(self, request, pk, anexo_id):
         permitidas = conversas_permitidas(request.user).filter(pk=pk)
         anexo = get_object_or_404(
             AnexoConversa, pk=anexo_id, mensagem__conversa__in=permitidas, removido_em__isnull=True,
+            mensagem__removida_em__isnull=True,
         )
         try:
             return baixar_arquivo(anexo.arquivo, anexo.nome_original, anexo.mime_type)

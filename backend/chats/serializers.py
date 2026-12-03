@@ -1,3 +1,4 @@
+from datetime import timedelta
 from hashlib import sha256
 from pathlib import Path
 
@@ -9,6 +10,9 @@ from chats.models import Conversa, MensagemConversa
 from demandas.anexos import validar_arquivo
 from usuarios.models import Usuario
 from django.db.models import Q
+
+
+JANELA_ALTERACAO = timedelta(minutes=15)
 
 
 def membros_ativos(equipe_id):
@@ -28,23 +32,37 @@ class MembroChatSerializer(serializers.ModelSerializer):
 
 class MensagemSerializer(serializers.ModelSerializer):
     anexo = serializers.SerializerMethodField()
+    alteravel_ate = serializers.SerializerMethodField()
     autor_id = serializers.IntegerField(read_only=True)
     autor_nome = serializers.CharField(source="autor.nome", read_only=True)
     resposta_a = serializers.SerializerMethodField()
 
     class Meta:
         model = MensagemConversa
-        fields = ("id", "texto", "criada_em", "autor_id", "autor_nome", "resposta_a", "anexo")
+        fields = (
+            "id", "texto", "criada_em", "autor_id", "autor_nome", "resposta_a", "anexo",
+            "versao", "editada_em", "removida_em", "alteravel_ate",
+        )
+
+    def get_alteravel_ate(self, obj):
+        return obj.criada_em + JANELA_ALTERACAO
 
     def get_resposta_a(self, obj):
+        if obj.removida_em:
+            return None
         original = obj.resposta_a
         if original is None or original.conversa_id != obj.conversa_id:
             return None
         trecho = original.texto[:160] or "Anexo"
-        return {"id": original.pk, "autor_nome": original.autor.nome,
-                "trecho": trecho + "…" if len(original.texto) > len(trecho) else trecho}
+        if original.removida_em:
+            trecho = "Mensagem removida"
+        elif len(original.texto) > len(trecho):
+            trecho += "…"
+        return {"id": original.pk, "autor_nome": original.autor.nome, "trecho": trecho}
 
     def get_anexo(self, obj):
+        if obj.removida_em:
+            return None
         anexo = getattr(obj, "anexo", None)
         if not anexo:
             return None
@@ -103,6 +121,14 @@ class CriarConversaSerializer(serializers.Serializer):
         if membros_ativos(user.equipe_id).filter(pk__in=ids).count() != len(ids):
             raise serializers.ValidationError("Selecione somente integrantes ativos da equipe.")
         return sorted(ids)
+
+
+class VersaoMensagemSerializer(serializers.Serializer):
+    versao = serializers.IntegerField(min_value=0, max_value=2147483647)
+
+
+class EditarMensagemSerializer(VersaoMensagemSerializer):
+    texto = serializers.CharField(max_length=4000, trim_whitespace=True)
 
 
 class CriarMensagemSerializer(serializers.Serializer):
