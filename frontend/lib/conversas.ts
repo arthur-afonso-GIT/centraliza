@@ -51,12 +51,31 @@ export async function obterConversa(conversaId: number, signal?: AbortSignal, co
   return resposta<ConversaFiltravel>(await fetch(`/api/conversas/${conversaId}/${parametros(consulta)}`, { credentials: 'same-origin', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000) }));
 }
 
-export async function enviarMensagem(conversaId: number, texto: string, clientId: string) {
+export async function enviarMensagem(conversaId: number, texto: string, clientId: string, arquivo?: File) {
   const token = await csrfToken();
+  const dados = { texto, client_id: clientId };
+  const headers: Record<string, string> = { 'X-CSRFToken': token };
+  let body: FormData | string;
+  if (arquivo) {
+    body = new FormData();
+    body.set('texto', dados.texto);
+    body.set('client_id', dados.client_id);
+    body.set('arquivo', arquivo);
+  } else {
+    headers['Content-Type'] = 'application/json';
+    body = JSON.stringify(dados);
+  }
   return resposta<MensagemConversa>(await fetch(`/api/conversas/${conversaId}/mensagens/`, {
-    method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': token },
-    body: JSON.stringify({ texto, client_id: clientId }), signal: AbortSignal.timeout(15000),
+    method: 'POST', credentials: 'same-origin', headers, body, signal: AbortSignal.timeout(15000),
   }));
+}
+
+export async function removerAnexoConversa(conversaId: number, anexoId: number) {
+  const token = await csrfToken();
+  const response = await fetch(`/api/conversas/${conversaId}/anexos/${anexoId}/`, {
+    method: 'DELETE', credentials: 'same-origin', headers: { 'X-CSRFToken': token }, signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) await resposta(response);
 }
 
 export type ConversaNotificada = {

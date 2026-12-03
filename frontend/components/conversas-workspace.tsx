@@ -1,13 +1,14 @@
 'use client';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react';
-import { ArrowLeft, MessageSquare, Plus, RefreshCw, Send } from 'lucide-react';
+import { ArrowLeft, MessageSquare, Paperclip, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { ApiError, type User } from '../lib/auth';
-import { EVENTO_LEITURA_CHAT, criarConversa, enviarMensagem, listarConversas, listarMembrosChat, obterConversa } from '../lib/conversas';
-import { filtrosValidos, type FiltrosConversa, type ConversaFiltravel, type ParticipanteConversa } from '../lib/conversas-filtros';
+import { EVENTO_LEITURA_CHAT, criarConversa, enviarMensagem, listarConversas, listarMembrosChat, obterConversa, removerAnexoConversa } from '../lib/conversas';
+import { filtrosValidos, type FiltrosConversa, type ConversaFiltravel, type MensagemConversa, type ParticipanteConversa } from '../lib/conversas-filtros';
 import { aplicarLeitura, conciliarLeituras } from '../lib/conversas-leitura';
 import { useConversaLeitura } from '../hooks/use-conversa-leitura';
 import ConversasFiltros from './conversas-filtros';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from './ui/alert-dialog';
 
 const horario = (value: string) => new Intl.DateTimeFormat('pt-BR', {
   day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'America/Fortaleza',
@@ -16,7 +17,10 @@ const horario = (value: string) => new Intl.DateTimeFormat('pt-BR', {
 function combinarConversa(atual: ConversaFiltravel, nova: ConversaFiltravel, usuarioId: number): ConversaFiltravel {
   // Uma leitura iniciada antes de um envio pode chegar depois da confirmação.
   const mensagens = new Map(atual.mensagens.map(message => [message.id, message]));
-  nova.mensagens.forEach(message => mensagens.set(message.id, message));
+  nova.mensagens.forEach(message => {
+    const anterior = mensagens.get(message.id);
+    mensagens.set(message.id, anterior?.anexo?.removido ? { ...message, anexo: anterior.anexo } : message);
+  });
   const combinada = {
     ...nova,
     atualizada_em: atual.atualizada_em > nova.atualizada_em ? atual.atualizada_em : nova.atualizada_em,
@@ -51,7 +55,9 @@ export default function ConversasWorkspace({ user }: { user: User }) {
   const [participanteIds, setParticipanteIds] = useState<number[]>([]);
   // Draft and retry identity belong to the conversation, including after switching threads.
   const [rascunhos, setRascunhos] = useState<Record<number, string>>({});
-  const envios = useRef<Record<number, { texto: string; clientId: string }>>({});
+  const [arquivos, setArquivos] = useState<Record<number, File | undefined>>({});
+  const [removendoAnexo, setRemovendoAnexo] = useState<number | null>(null);
+  const envios = useRef<Record<number, { texto: string; arquivo?: File; clientId: string }>>({});
   const envioEmCurso = useRef(false);
   const [enviandoId, setEnviandoId] = useState<number | null>(null);
   const [errosEnvio, setErrosEnvio] = useState<Record<number, string>>({});
@@ -63,6 +69,7 @@ export default function ConversasWorkspace({ user }: { user: User }) {
   const [novasMensagens, setNovasMensagens] = useState(false);
   const ultimaMensagem = useRef<number | undefined>(undefined);
   const rascunho = selecionadaId === null ? '' : rascunhos[selecionadaId] ?? '';
+  const arquivo = selecionadaId === null ? undefined : arquivos[selecionadaId];
   const [busy, setBusy] = useState(false);
   const [erro, setErro] = useState('');
   const [tentativa, setTentativa] = useState(0);
@@ -266,27 +273,51 @@ export default function ConversasWorkspace({ user }: { user: User }) {
   }
   async function enviar(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selecionada || !rascunho.trim() || envioEmCurso.current) return;
+    if (!selecionada || (!rascunho.trim() && !arquivo) || envioEmCurso.current) return;
     const id = selecionada.id;
     const texto = rascunho.trim();
-    const envio = envios.current[id]?.texto === texto ? envios.current[id] : { texto, clientId: crypto.randomUUID() };
+    const anterior = envios.current[id];
+    const envio = anterior?.texto === texto && anterior.arquivo === arquivo
+      ? anterior : { texto, arquivo, clientId: crypto.randomUUID() };
     envios.current[id] = envio;
     envioEmCurso.current = true;
     setEnviandoId(id);
     setErrosEnvio(items => ({ ...items, [id]: '' }));
     try {
-      const mensagem = await enviarMensagem(id, texto, envio.clientId);
+      const mensagem = await enviarMensagem(id, texto, envio.clientId, arquivo);
       setAberta(item => !item || item.id !== id ? item : {
         ...item, mensagens: [...item.mensagens.filter(m => m.id !== mensagem.id), mensagem]
           .sort((a,b) => a.criada_em.localeCompare(b.criada_em) || a.id-b.id), atualizada_em: mensagem.criada_em,
       });
-      setConversas(items => items?.map(c => c.id === id ? { ...c, ultima_mensagem: mensagem.texto } : c) ?? null);
+      setConversas(items => items?.map(c => c.id === id ? { ...c, ultima_mensagem: mensagem.texto || 'Anexo' } : c) ?? null);
       setRascunhos(items => ({ ...items, [id]: '' }));
+      setArquivos(items => ({ ...items, [id]: undefined }));
       delete envios.current[id];
     } catch (reason) {
       if (reason instanceof ApiError && reason.status === 401) router.replace('/login');
-      setErrosEnvio(items => ({ ...items, [id]: 'Não foi possível confirmar o envio. Seu texto foi preservado.' }));
+      const erro = arquivo
+        ? reason instanceof ApiError && reason.status === 400 ? reason.message : 'Não foi possível confirmar o envio. Seu anexo foi preservado.'
+        : 'Não foi possível confirmar o envio. Seu texto foi preservado.';
+      setErrosEnvio(items => ({ ...items, [id]: erro }));
     } finally { envioEmCurso.current = false; setEnviandoId(null); }
+  }
+  async function removerAnexo(conversaId: number, mensagem: MensagemConversa) {
+    const anexo = mensagem.anexo;
+    if (!anexo || anexo.removido || removendoAnexo !== null) return;
+    setRemovendoAnexo(anexo.id);
+    setErrosEnvio(items => ({ ...items, [conversaId]: '' }));
+    try {
+      await removerAnexoConversa(conversaId, anexo.id);
+      setAberta(item => item?.id === conversaId ? {
+        ...item,
+        mensagens: item.mensagens.map(m => m.id === mensagem.id ? { ...m, anexo: { id: anexo.id, removido: true } } : m),
+      } : item);
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 401) router.replace('/login');
+      setErrosEnvio(items => ({ ...items, [conversaId]: 'Não foi possível remover o anexo. Tente novamente.' }));
+    } finally {
+      setRemovendoAnexo(null);
+    }
   }
   async function carregarHistorico() {
     if (!selecionadaId || !cursorHistorico || maisMensagens) return;
@@ -336,11 +367,43 @@ export default function ConversasWorkspace({ user }: { user: User }) {
         {erroAtualizacao && <div className="chats-error" role="alert">{erroAtualizacao} <button className="secondary" onClick={() => atualizarRef.current()}>Tentar atualizar novamente</button></div>}
         <form className="chats-composer" onSubmit={event => { event.preventDefault(); if (buscaHistorico.trim() === buscaAplicada) { atualizarRef.current(); return; } historicoVersao.current++; setCursorHistorico(null); setAberta(c => c ? { ...c, mensagens: [] } : null); setBuscaAplicada(buscaHistorico.trim()); }}><label htmlFor="busca-historico">Buscar no histórico</label><div><input id="busca-historico" type="search" maxLength={200} value={buscaHistorico} onChange={e => setBuscaHistorico(e.target.value)} /><button className="secondary">Buscar mensagens</button></div></form>
         {cursorHistorico && <button className="secondary" disabled={maisMensagens} onClick={carregarHistorico}>{maisMensagens ? 'Carregando…' : 'Carregar mensagens anteriores'}</button>}
-        <ol ref={listaRef} onScroll={() => { const lista = listaRef.current; if (lista) { noFim.current = lista.scrollHeight - lista.scrollTop - lista.clientHeight < 48; if (noFim.current) setNovasMensagens(false); } }} className="chats-messages" aria-label="Mensagens">{selecionada.mensagens.length ? selecionada.mensagens.map(message => <li key={message.id} className={message.autor_id === user.id ? 'mine' : ''}><strong>{message.autor_id === user.id ? 'Você' : message.autor_nome}</strong><p>{message.texto}</p><time dateTime={message.criada_em}>{horario(message.criada_em)}</time></li>) : <li className="chats-no-messages">Nenhuma mensagem ainda. Envie a primeira para iniciar a conversa.</li>}</ol>
+        <ol ref={listaRef} onScroll={() => { const lista = listaRef.current; if (lista) { noFim.current = lista.scrollHeight - lista.scrollTop - lista.clientHeight < 48; if (noFim.current) setNovasMensagens(false); } }} className="chats-messages" aria-label="Mensagens">{selecionada.mensagens.length ? selecionada.mensagens.map(message => <li key={message.id} className={message.autor_id === user.id ? 'mine' : ''}><strong>{message.autor_id === user.id ? 'Você' : message.autor_nome}</strong>{message.texto && <p>{message.texto}</p>}
+          {message.anexo?.removido && <p>Anexo removido</p>}
+          {message.anexo && !message.anexo.removido && <div className="chats-attachment">
+            <a href={message.anexo.download_url} download><Paperclip size={16} aria-hidden="true" />{message.anexo.nome_original}</a>
+            {message.autor_id === user.id && <AlertDialog>
+              <AlertDialogTrigger className="icon-action danger" aria-label="Remover anexo" disabled={removendoAnexo !== null}><Trash2 size={16} /></AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Remover este anexo?</AlertDialogTitle>
+                  <AlertDialogDescription>O arquivo deixará de ficar disponível na conversa.</AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Voltar</AlertDialogCancel>
+                  <AlertDialogAction className="danger-action" onClick={() => removerAnexo(selecionada.id, message)}>Remover anexo</AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>}
+          </div>}
+          <time dateTime={message.criada_em}>{horario(message.criada_em)}</time></li>) : <li className="chats-no-messages">Nenhuma mensagem ainda. Envie a primeira para iniciar a conversa.</li>}</ol>
         {novasMensagens && <button className="secondary" onClick={() => { const lista = listaRef.current; if (lista) lista.scrollTop = lista.scrollHeight; noFim.current = true; setNovasMensagens(false); }}>Ver novas mensagens</button>}
         {errosEnvio[selecionada.id] && <p className="chats-error" role="alert">{errosEnvio[selecionada.id]}</p>}
         {enviandoId === selecionada.id && <output className="chats-sync">Enviando mensagem…</output>}
-        <form className="chats-composer" onSubmit={enviar}><label htmlFor="mensagem-conversa">Mensagem</label><div><textarea id="mensagem-conversa" maxLength={4000} rows={2} value={rascunho} disabled={enviandoId === selecionada.id} onChange={event => setRascunhos(items => ({ ...items, [selecionada.id]: event.target.value }))} placeholder="Escreva uma mensagem para a equipe" /><button className="primary" disabled={enviandoId !== null || !rascunho.trim()} aria-label={errosEnvio[selecionada.id] ? "Tentar enviar novamente" : "Enviar mensagem"}><Send size={18} /><span>{enviandoId === selecionada.id ? "Enviando…" : errosEnvio[selecionada.id] ? "Tentar novamente" : "Enviar"}</span></button></div></form>
+        <form className="chats-composer" onSubmit={enviar}><label htmlFor="mensagem-conversa">Mensagem</label><div><textarea id="mensagem-conversa" maxLength={4000} rows={2} value={rascunho} disabled={enviandoId === selecionada.id} onChange={event => setRascunhos(items => ({ ...items, [selecionada.id]: event.target.value }))} placeholder="Escreva uma mensagem para a equipe" /><button className="primary" disabled={enviandoId !== null || (!rascunho.trim() && !arquivo)} aria-label={errosEnvio[selecionada.id] ? "Tentar enviar novamente" : "Enviar mensagem"}><Send size={18} /><span>{enviandoId === selecionada.id ? "Enviando…" : errosEnvio[selecionada.id] ? "Tentar novamente" : "Enviar"}</span></button></div>
+          <div className="chats-attachment">
+            <label htmlFor="arquivo-conversa">Anexar arquivo (PDF, JPEG ou PNG, até 10 MB)</label>
+            <input id="arquivo-conversa" type="file" accept=".pdf,.jpg,.jpeg,.png" disabled={enviandoId === selecionada.id}
+              onChange={event => {
+                const escolhido = event.currentTarget.files?.[0];
+                event.currentTarget.value = '';
+                if (escolhido) setArquivos(items => ({ ...items, [selecionada.id]: escolhido }));
+              }} />
+            {arquivo && <button type="button" className="secondary" disabled={enviandoId === selecionada.id}
+              onClick={() => setArquivos(items => ({ ...items, [selecionada.id]: undefined }))}>
+              Retirar {arquivo.name}
+            </button>}
+          </div>
+        </form>
       </> : <div className="chats-blank"><MessageSquare size={34} /><h2>{conversas.length ? 'Escolha uma conversa' : 'Nenhuma conversa ainda'}</h2><p>{conversas.length ? 'Selecione uma conversa da lista para ler e responder.' : 'Crie uma conversa para trocar mensagens com integrantes da equipe.'}</p></div>}
       {erro && <p className="chats-error" role="alert">{erro}</p>}
     </div>

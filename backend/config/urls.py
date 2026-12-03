@@ -7,7 +7,7 @@ from demandas.views import DemandaPrioridadeView, DemandaPrazoView, DemandaAndam
 from agenda.views import CompromissoDetailView, CompromissoListView, ParticipantesReuniaoView
 from avisos.views import AvisoDetailView, AvisoListView, AvisoLeituraView
 from avisos.rascunhos import RascunhoAvisoDetailView, RascunhoAvisoListView
-from chats.views import ConversaListView, ConversaDetailView, ConversaLeituraView, MensagemListView, MembrosChatView, NotificacoesChatView
+from chats.views import ConversaAnexoView, ConversaListView, ConversaDetailView, ConversaLeituraView, MensagemListView, MembrosChatView, NotificacoesChatView
 from usuarios.views import CsrfView, EquipeDetailAdminView, EquipeDetailView, EquipesAcessiveisView, InspetorListView, LoginView, LogoutView, MeView, MembroEquipeDetailView, MembroEquipeListView, SelecionarEquipeView, VinculosEquipeView
 
 urlpatterns = [
@@ -18,6 +18,7 @@ urlpatterns = [
     path("api/conversas/<int:pk>/", ConversaDetailView.as_view(), name="conversas-detail"),
     path("api/conversas/<int:pk>/leitura/", ConversaLeituraView.as_view(), name="conversas-leitura"),
     path("api/conversas/<int:pk>/mensagens/", MensagemListView.as_view(), name="conversas-mensagens"),
+    path("api/conversas/<int:pk>/anexos/<int:anexo_id>/", ConversaAnexoView.as_view(), name="conversas-anexo"),
     path("api/demandas/consultas-anteriores/", ConsultasAnterioresView.as_view(), name="demandas-consultas-anteriores"),
     path("api/demandas/<int:pk>/prioridade/", DemandaPrioridadeView.as_view(), name="demandas-prioridade"),
     path("api/health/", lambda request: JsonResponse({"status": "ok"}), name="health"),
