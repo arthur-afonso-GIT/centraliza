@@ -9,6 +9,7 @@ import { aplicarLeitura, conciliarLeituras } from '../lib/conversas-leitura';
 import { useConversaLeitura } from '../hooks/use-conversa-leitura';
 import ConversasFiltros from './conversas-filtros';
 import AcoesMensagemChat from './acoes-mensagem-chat';
+import ChatCriarRegistro, { type RegistroCriadoNoChat } from './chat-criar-registro';
 import CompositorMencoes from './compositor-mencoes';
 import TextoMensagemChat from './texto-mensagem-chat';
 import { serializarMencoes } from '../lib/mencoes-chat';
@@ -55,6 +56,7 @@ export default function ConversasWorkspace({ user }: { user: User }) {
   const [maisConversas, setMaisConversas] = useState(false);
   const consultaAtual = useRef(0);
   const [aberta, setAberta] = useState<ConversaFiltravel | null>(null);
+  const [registroCriado, setRegistroCriado] = useState<(RegistroCriadoNoChat & { conversaId: number }) | null>(null);
   const [buscaHistorico, setBuscaHistorico] = useState('');
   const [buscaAplicada, setBuscaAplicada] = useState('');
   const [ancoraHistorico, setAncoraHistorico] = useState<number | null>(null);
@@ -497,6 +499,11 @@ export default function ConversasWorkspace({ user }: { user: User }) {
       {selecionada ? <>
         <header className="chats-thread-heading"><button className="chats-back" onClick={() => { setMostrarConversa(false); setSelecionadaId(null); }} aria-label="Voltar para conversas"><ArrowLeft size={20} /></button><div><h2>{selecionada.titulo}</h2><p>{selecionada.participantes.map(item => item.nome).join(', ')}</p></div><button className="chats-refresh" onClick={() => atualizarRef.current()} aria-label="Atualizar mensagens"><RefreshCw size={18} /></button></header>
         <output className="chats-sync">{estadoAtualizacao}</output>
+        {registroCriado?.conversaId === selecionada.id && <div className="chats-record-notice">
+          <span role="status">“{registroCriado.titulo}” criado com sucesso.</span>
+          <a href={registroCriado.href}>{registroCriado.rotulo}</a>
+          <button type="button" className="secondary" onClick={() => setRegistroCriado(null)}>Dispensar</button>
+        </div>}
         {erroLeitura && <div className="chats-error" role="alert">Não foi possível registrar a leitura. <button className="secondary" onClick={tentarLeitura}>Tentar novamente</button></div>}
         {erroAtualizacao && <div className="chats-error" role="alert">{erroAtualizacao} <button className="secondary" onClick={() => atualizarRef.current()}>Tentar atualizar novamente</button></div>}
         <form className="chats-composer" onSubmit={event => { event.preventDefault(); const busca = buscaHistorico.trim(); if (busca === buscaAplicada && !ancoraHistorico) atualizarRef.current(); else mudarHistorico(busca); }}><label htmlFor="busca-historico">Buscar no histórico</label><div><input id="busca-historico" type="search" maxLength={200} value={buscaHistorico} onChange={e => setBuscaHistorico(e.target.value)} /><button className="secondary">Buscar mensagens</button></div></form>
@@ -533,6 +540,8 @@ export default function ConversasWorkspace({ user }: { user: User }) {
                 setCitacoes(items => ({ ...items, [selecionada.id]: { id: message.id, autor_nome: message.autor_nome, trecho: trechoMensagem(message) } }));
                 document.getElementById('mensagem-conversa')?.focus();
               }}>Responder</button>}
+              {user.perfil === 'gestor' && !message.removida_em && <ChatCriarRegistro texto={message.texto}
+                onCriado={registro => setRegistroCriado({ ...registro, conversaId: selecionada.id })} />}
               <time dateTime={message.criada_em}>{horario(message.criada_em)}</time>
             </div>
           </li>) : <li className="chats-no-messages">{contextoHistorico ? 'Nenhuma mensagem neste trecho.' : 'Nenhuma mensagem ainda. Envie a primeira para iniciar a conversa.'}</li>}

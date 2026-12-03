@@ -606,6 +606,13 @@ body {
 .conversa-resultados button:focus-visible, .chats-messages li:focus { outline: 2px solid var(--visat-red); outline-offset: -2px; }
 .chats-message-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .chats-message-footer button { border: 0; background: none; color: var(--visat-red-dark); padding: 4px 0; font-size: 12px; }
+.chats-message-footer .chat-record-trigger { display: inline-grid; place-items: center; min-width: 32px; min-height: 32px; }
+.chat-record-trigger:focus-visible { outline: 2px solid var(--visat-red-dark); outline-offset: 2px; }
+.chats-record-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 20px; }
+.chats-record-notice a { color: var(--visat-red-dark); text-decoration: underline; }
+.chat-form-excerpt { min-width: 0; }
+.chat-form-excerpt blockquote { margin: 6px 0 0; padding-inline-start: 10px; border-inline-start: 3px solid var(--visat-border); overflow-wrap: anywhere; white-space: pre-wrap; }
+
 .chats-quote { display: grid; gap: 3px; min-width: 0; max-width: 100%; padding: 6px 9px; border: 0; border-inline-start: 2px solid var(--visat-red); background: var(--visat-soft); color: var(--visat-graphite); text-align: start; font-size: 12px; }
 .chats-quote span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chats-reply { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 20px; }
