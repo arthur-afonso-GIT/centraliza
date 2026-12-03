@@ -3,7 +3,6 @@ from datetime import datetime, time, timedelta
 
 from django.db import IntegrityError, transaction
 from django.db.models import QuerySet
-from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -12,7 +11,7 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from demandas.anexos import adicionar_anexo, remover_anexo
+from demandas.anexos import baixar_arquivo, adicionar_anexo, remover_anexo
 from demandas.consultas_anteriores import consultas_permitidas, detalhe_anterior, anexos_anteriores
 from demandas.models import AnexoDemanda, Demanda, EventoDemanda, ImportacaoSei, SolicitacaoParticipacao
 from demandas.importacao_sei import interpretar_texto_sei
@@ -540,10 +539,7 @@ class DemandaAnexoDownloadView(DemandaAnexoView):
             nome, mime = metadata["nome_original"], metadata["mime_type"]
         else:
             raise exceptions.NotFound()
-        response = FileResponse(anexo.arquivo.open("rb"), as_attachment=True, filename=nome, content_type=mime)
-        response["Cache-Control"] = "private, no-store"
-        response["X-Content-Type-Options"] = "nosniff"
-        return response
+        return baixar_arquivo(anexo.arquivo, nome, mime)
 
 
 class ConsultasAnterioresView(generics.ListAPIView):

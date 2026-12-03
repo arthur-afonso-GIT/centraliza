@@ -2,6 +2,7 @@ from pathlib import Path
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
+from django.http import FileResponse
 from django.utils import timezone
 
 from demandas.models import AnexoDemanda, Demanda, EventoDemanda
@@ -28,6 +29,13 @@ def validar_arquivo(arquivo):
     if arquivo.content_type != mime or not assinatura_valida(inicio):
         raise ValidationError({"arquivo": "O conteúdo do arquivo não corresponde ao formato informado."})
     return mime
+
+
+def baixar_arquivo(arquivo, nome, mime):
+    response = FileResponse(arquivo.open("rb"), as_attachment=True, filename=nome, content_type=mime)
+    response["Cache-Control"] = "private, no-store"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 def pode_adicionar(demanda, usuario):

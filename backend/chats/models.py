@@ -1,3 +1,6 @@
+from pathlib import Path
+from uuid import uuid4
+
 from django.conf import settings
 from django.db import models
 
@@ -30,6 +33,27 @@ class MensagemConversa(models.Model):
         ordering = ("criada_em", "id")
         constraints = [models.UniqueConstraint(fields=("conversa", "autor", "client_id"), name="mensagem_envio_unico")]
         indexes = [models.Index(fields=("conversa", "criada_em", "id"), name="mensagem_conversa_data")]
+
+
+def caminho_anexo_conversa(instance, filename):
+    extensao = Path(filename).suffix.lower()
+    return f"conversas/{instance.mensagem.conversa_id}/{uuid4().hex}{extensao}"
+
+
+class AnexoConversa(models.Model):
+    mensagem = models.OneToOneField(MensagemConversa, on_delete=models.PROTECT, related_name="anexo")
+    arquivo = models.FileField(upload_to=caminho_anexo_conversa, max_length=500, blank=True)
+    nome_original = models.CharField(max_length=255)
+    mime_type = models.CharField(max_length=100)
+    tamanho = models.PositiveBigIntegerField()
+    sha256 = models.CharField(max_length=64)
+    criado_em = models.DateTimeField(auto_now_add=True)
+    removido_em = models.DateTimeField(null=True, blank=True, db_index=True)
+    removido_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="anexos_conversa_removidos",
+        null=True, blank=True,
+    )
+    expurgado_em = models.DateTimeField(null=True, blank=True)
 
 
 class LeituraConversa(models.Model):
