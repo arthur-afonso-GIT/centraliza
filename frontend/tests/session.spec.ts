@@ -47,6 +47,7 @@ test('atalho de conteúdo funciona por teclado com foco visível', async ({ page
   }
   const skip = page.getByRole('link', { name: 'Pular para o conteúdo' });
   await expect(skip).toBeFocused();
+  await expect(skip).toHaveCSS('outline-style', 'solid');
   await page.keyboard.press('Enter');
   await expect(page.locator('#conteudo')).toBeFocused();
 });

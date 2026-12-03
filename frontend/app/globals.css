@@ -19,7 +19,9 @@ a { text-decoration: none; color: inherit; }
 button, a { -webkit-tap-highlight-color: transparent; }
 button { font: inherit; cursor: pointer; }
 button:disabled { opacity: .6; cursor: wait; }
-button:focus-visible, a:focus-visible, main:focus-visible { outline: 3px solid var(--visat-red); outline-offset: 4px; }
+button:focus-visible, a:focus-visible { outline: 3px solid var(--visat-red); outline-offset: 4px; }
+/* O foco anuncia a mudança de página sem contornar todo o conteúdo. */
+main#conteudo:focus { outline: none; }
 h1,h2,h3,p { margin-top: 0; }
 p { line-height: 1.65; }
 .brand { font-size: 29px; font-weight: 750; letter-spacing: -1.4px; }
