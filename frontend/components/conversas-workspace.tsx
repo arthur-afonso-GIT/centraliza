@@ -4,11 +4,14 @@ import { ArrowLeft, MessageSquare, Paperclip, Plus, RefreshCw, Send, Trash2 } fr
 import { useRouter } from 'next/navigation';
 import { ApiError, type User } from '../lib/auth';
 import { EVENTO_LEITURA_CHAT, criarConversa, enviarMensagem, listarConversas, listarMembrosChat, obterConversa, removerAnexoConversa } from '../lib/conversas';
-import { filtrosValidos, type CitacaoMensagem, type FiltrosConversa, type ConversaFiltravel, type MensagemConversa, type ParticipanteConversa } from '../lib/conversas-filtros';
+import { filtrosValidos, type CitacaoMensagem, type FiltrosConversa, type MencaoMensagem, type ConversaFiltravel, type MensagemConversa, type ParticipanteConversa } from '../lib/conversas-filtros';
 import { aplicarLeitura, conciliarLeituras } from '../lib/conversas-leitura';
 import { useConversaLeitura } from '../hooks/use-conversa-leitura';
 import ConversasFiltros from './conversas-filtros';
 import AcoesMensagemChat from './acoes-mensagem-chat';
+import CompositorMencoes from './compositor-mencoes';
+import TextoMensagemChat from './texto-mensagem-chat';
+import { serializarMencoes } from '../lib/mencoes-chat';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from './ui/alert-dialog';
 
 const horario = (value: string) => new Intl.DateTimeFormat('pt-BR', {
@@ -56,6 +59,7 @@ export default function ConversasWorkspace({ user }: { user: User }) {
   const [buscaAplicada, setBuscaAplicada] = useState('');
   const [ancoraHistorico, setAncoraHistorico] = useState<number | null>(null);
   const focoMensagem = useRef<number | null>(null);
+  const [mencaoAberta, setMencaoAberta] = useState<number | null>(null);
   const [cursorHistorico, setCursorHistorico] = useState<string | null>(null);
   const [maisMensagens, setMaisMensagens] = useState(false);
   const historicoVersao = useRef(0);
@@ -69,10 +73,11 @@ export default function ConversasWorkspace({ user }: { user: User }) {
   const [participanteIds, setParticipanteIds] = useState<number[]>([]);
   // Draft and retry identity belong to the conversation, including after switching threads.
   const [rascunhos, setRascunhos] = useState<Record<number, string>>({});
+  const [mencoesRascunho, setMencoesRascunho] = useState<Record<number, MencaoMensagem[]>>({});
   const [citacoes, setCitacoes] = useState<Record<number, CitacaoMensagem | null>>({});
   const [arquivos, setArquivos] = useState<Record<number, File | undefined>>({});
   const [removendoAnexo, setRemovendoAnexo] = useState<number | null>(null);
-  const envios = useRef<Record<number, { texto: string; arquivo?: File; respostaA?: number; clientId: string }>>({});
+  const envios = useRef<Record<number, { texto: string; arquivo?: File; respostaA?: number; mencoes: string; clientId: string }>>({});
   const envioEmCurso = useRef(false);
   const [enviandoId, setEnviandoId] = useState<number | null>(null);
   const [errosEnvio, setErrosEnvio] = useState<Record<number, string>>({});
@@ -86,6 +91,7 @@ export default function ConversasWorkspace({ user }: { user: User }) {
   const [novasMensagens, setNovasMensagens] = useState(false);
   const ultimaMensagem = useRef<number | undefined>(undefined);
   const rascunho = selecionadaId === null ? '' : rascunhos[selecionadaId] ?? '';
+  const mencoes = selecionadaId === null ? [] : mencoesRascunho[selecionadaId] ?? [];
   const arquivo = selecionadaId === null ? undefined : arquivos[selecionadaId];
   const [busy, setBusy] = useState(false);
   const [erro, setErro] = useState('');
@@ -145,11 +151,20 @@ export default function ConversasWorkspace({ user }: { user: User }) {
   }
 
   useEffect(() => {
-    const alvo = Number(new URLSearchParams(window.location.search).get('conversa'));
+    const parametros = new URLSearchParams(window.location.search);
+    const alvo = Number(parametros.get('conversa'));
     if (!Number.isSafeInteger(alvo) || alvo <= 0) return;
+    const mensagemId = Number(parametros.get('mensagem'));
+    const ancora = Number.isSafeInteger(mensagemId) && mensagemId > 0 ? mensagemId : null;
     const controller = new AbortController();
-    obterConversa(alvo, controller.signal).then(conversa => {
+    obterConversa(alvo, controller.signal, { ancora }).then(conversa => {
       if (controller.signal.aborted) return;
+      if (ancora) {
+        focoMensagem.current = ancora;
+        noFim.current = false;
+        setAncoraHistorico(ancora);
+        setMencaoAberta(ancora);
+      }
       setAberta(conversa); setSelecionadaId(alvo); setMostrarConversa(true);
     }).catch(reason => {
       if (!controller.signal.aborted) setErro(reason instanceof ApiError && [403, 404].includes(reason.status)
@@ -225,12 +240,14 @@ export default function ConversasWorkspace({ user }: { user: User }) {
   const originalAtual = citacaoSalva && alteracoesConhecidas.current.get(citacaoSalva.id);
   const citacao = originalAtual ? { ...citacaoSalva!, trecho: trechoMensagem(originalAtual) } : citacaoSalva;
   const contextoHistorico = Boolean(buscaAplicada || ancoraHistorico);
-  const { erroLeitura, tentarLeitura } = useConversaLeitura(selecionada, mostrarConversa && !contextoHistorico, confirmarLeitura);
+  const lerMensagens = mostrarConversa && (!contextoHistorico || (mencaoAberta !== null && ancoraHistorico === mencaoAberta));
+  const { erroLeitura, tentarLeitura } = useConversaLeitura(selecionada, lerMensagens, confirmarLeitura);
 
   function mudarHistorico(busca: string, ancora: number | null = null) {
     historicoVersao.current++;
     prepend.current = null;
     focoMensagem.current = ancora;
+    setMencaoAberta(null);
     noFim.current = !ancora;
     setNovasMensagens(false);
     setCursorHistorico(null);
@@ -264,6 +281,7 @@ export default function ConversasWorkspace({ user }: { user: User }) {
     setEstadoAtualizacao('');
     historicoVersao.current++;
     focoMensagem.current = null;
+    setMencaoAberta(null);
     setBuscaHistorico(''); setBuscaAplicada(''); setAncoraHistorico(null); setCursorHistorico(null);
     setAberta(conversas?.find(c => c.id === id) ?? null);
     setSelecionadaId(id);
@@ -303,7 +321,11 @@ export default function ConversasWorkspace({ user }: { user: User }) {
             const substituir = inicial || recarregarBusca;
             setAberta(atual => {
               const pagina = substituir ? nova : atual;
-              return pagina && { ...pagina, mensagens: aplicarAlteracoesConhecidas(pagina.mensagens) };
+              return pagina && {
+                ...pagina,
+                mensagens: aplicarAlteracoesConhecidas(pagina.mensagens),
+                mencionaveis: nova.mencionaveis ?? pagina.mencionaveis,
+              };
             });
           } else receberConversa(nova);
           for (const m of nova.mensagens) ultimoId = Math.max(ultimoId, m.id);
@@ -367,15 +389,20 @@ export default function ConversasWorkspace({ user }: { user: User }) {
     const versao = historicoVersao.current;
     const texto = rascunho.trim();
     const respostaA = citacao?.id;
+    const mencoesEnvio = serializarMencoes(rascunho, mencoes);
+    const chaveMencoes = JSON.stringify(mencoesEnvio);
     const anterior = envios.current[id];
-    const envio = anterior?.texto === texto && anterior.arquivo === arquivo && anterior.respostaA === respostaA
-      ? anterior : { texto, arquivo, respostaA, clientId: crypto.randomUUID() };
+    const envio = anterior?.texto === texto && anterior.arquivo === arquivo
+      && anterior.respostaA === respostaA && anterior.mencoes === chaveMencoes
+      ? anterior : { texto, arquivo, respostaA, mencoes: chaveMencoes, clientId: crypto.randomUUID() };
     envios.current[id] = envio;
     envioEmCurso.current = true;
     setEnviandoId(id);
     setErrosEnvio(items => ({ ...items, [id]: '' }));
     try {
-      const mensagem = await enviarMensagem(id, texto, envio.clientId, { arquivo: envio.arquivo, respostaA: envio.respostaA });
+      const mensagem = await enviarMensagem(id, texto, envio.clientId, {
+        arquivo: envio.arquivo, respostaA: envio.respostaA, mencoes: mencoesEnvio,
+      });
       const atualizada = versaoMaisRecente(alteracoesConhecidas.current.get(mensagem.id), mensagem);
       if (versao === historicoVersao.current) {
         if (contextoHistorico) {
@@ -395,15 +422,16 @@ export default function ConversasWorkspace({ user }: { user: User }) {
       }
       setConversas(items => items?.map(c => c.id === id ? { ...c, ultima_mensagem: atualizada.removida_em ? 'Mensagem removida' : atualizada.texto || 'Anexo' } : c) ?? null);
       setRascunhos(items => ({ ...items, [id]: '' }));
+      setMencoesRascunho(items => ({ ...items, [id]: [] }));
       setCitacoes(items => ({ ...items, [id]: null }));
       setArquivos(items => ({ ...items, [id]: undefined }));
       delete envios.current[id];
     } catch (reason) {
       if (reason instanceof ApiError && reason.status === 401) router.replace('/login');
       const erro = arquivo
-        ? reason instanceof ApiError && reason.status === 400 ? reason.message : 'Não foi possível confirmar o envio. Seu anexo foi preservado.'
+        ? 'Não foi possível confirmar o envio. Seu anexo foi preservado.'
         : 'Não foi possível confirmar o envio. Seu texto foi preservado.';
-      setErrosEnvio(items => ({ ...items, [id]: erro }));
+      setErrosEnvio(items => ({ ...items, [id]: reason instanceof ApiError && reason.status === 400 ? reason.message : erro }));
     } finally { envioEmCurso.current = false; setEnviandoId(null); }
   }
   async function removerAnexo(conversaId: number, mensagem: MensagemConversa) {
@@ -478,7 +506,9 @@ export default function ConversasWorkspace({ user }: { user: User }) {
           {selecionada.mensagens.length ? selecionada.mensagens.map(message => <li key={message.id} data-mensagem-id={message.id} tabIndex={-1} className={message.autor_id === user.id ? 'mine' : ''}>
             <strong>{message.autor_id === user.id ? 'Você' : message.autor_nome}</strong>
             {message.resposta_a && <button type="button" className="chats-quote" onClick={() => abrirCitacao(message.resposta_a!.id)} aria-label={`Ir à mensagem de ${message.resposta_a.autor_nome}`}><strong>{message.resposta_a.autor_nome}</strong><span>{message.resposta_a.trecho}</span></button>}
-            {message.removida_em ? <p>Mensagem removida</p> : message.texto && <p>{message.texto}</p>}
+            {message.mencoes?.some(m => m.usuario_id === user.id) && <small className="chats-mention-label">Mencionou você</small>}
+            {message.removida_em ? <p>Mensagem removida</p> : message.texto &&
+              <TextoMensagemChat texto={message.texto} mencoes={message.mencoes} usuarioId={user.id} />}
             {message.anexo?.removido && <p>Anexo removido</p>}
             {message.anexo && !message.anexo.removido && <div className="chats-attachment">
               <a href={message.anexo.download_url} download><Paperclip size={16} aria-hidden="true" />{message.anexo.nome_original}</a>
@@ -511,7 +541,12 @@ export default function ConversasWorkspace({ user }: { user: User }) {
         {errosEnvio[selecionada.id] && <p className="chats-error" role="alert">{errosEnvio[selecionada.id]}</p>}
         {enviandoId === selecionada.id && <output className="chats-sync">Enviando mensagem…</output>}
         {citacao && <div className="chats-reply" aria-label="Mensagem citada"><div className="chats-quote"><strong>Respondendo a {citacao.autor_nome}</strong><span>{citacao.trecho}</span></div><button type="button" className="secondary" disabled={enviandoId === selecionada.id} onClick={() => setCitacoes(items => ({ ...items, [selecionada.id]: null }))}>Cancelar resposta</button></div>}
-        <form className="chats-composer" onSubmit={enviar}><label htmlFor="mensagem-conversa">Mensagem</label><div><textarea id="mensagem-conversa" maxLength={4000} rows={2} value={rascunho} disabled={enviandoId === selecionada.id} onChange={event => setRascunhos(items => ({ ...items, [selecionada.id]: event.target.value }))} placeholder="Escreva uma mensagem para a equipe" /><button className="primary" disabled={enviandoId !== null || (!rascunho.trim() && !arquivo)} aria-label={errosEnvio[selecionada.id] ? "Tentar enviar novamente" : "Enviar mensagem"}><Send size={18} /><span>{enviandoId === selecionada.id ? "Enviando…" : errosEnvio[selecionada.id] ? "Tentar novamente" : "Enviar"}</span></button></div>
+        <form className="chats-composer" onSubmit={enviar}><label htmlFor="mensagem-conversa">Mensagem</label><div><CompositorMencoes key={selecionada.id} texto={rascunho} mencoes={mencoes}
+          participantes={selecionada.mencionaveis ?? []} desabilitado={enviandoId === selecionada.id}
+          onChange={(texto, novasMencoes) => {
+            setRascunhos(items => ({ ...items, [selecionada.id]: texto }));
+            setMencoesRascunho(items => ({ ...items, [selecionada.id]: novasMencoes }));
+          }} /><button className="primary" disabled={enviandoId !== null || (!rascunho.trim() && !arquivo)} aria-label={errosEnvio[selecionada.id] ? "Tentar enviar novamente" : "Enviar mensagem"}><Send size={18} /><span>{enviandoId === selecionada.id ? "Enviando…" : errosEnvio[selecionada.id] ? "Tentar novamente" : "Enviar"}</span></button></div>
           <div className="chats-attachment">
             <label htmlFor="arquivo-conversa">Anexar arquivo (PDF, JPEG ou PNG, até 10 MB)</label>
             <input id="arquivo-conversa" type="file" accept=".pdf,.jpg,.jpeg,.png" disabled={enviandoId === selecionada.id}
