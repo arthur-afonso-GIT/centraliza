@@ -30,10 +30,19 @@ class MensagemSerializer(serializers.ModelSerializer):
     anexo = serializers.SerializerMethodField()
     autor_id = serializers.IntegerField(read_only=True)
     autor_nome = serializers.CharField(source="autor.nome", read_only=True)
+    resposta_a = serializers.SerializerMethodField()
 
     class Meta:
         model = MensagemConversa
-        fields = ("id", "texto", "criada_em", "autor_id", "autor_nome", "anexo")
+        fields = ("id", "texto", "criada_em", "autor_id", "autor_nome", "resposta_a", "anexo")
+
+    def get_resposta_a(self, obj):
+        original = obj.resposta_a
+        if original is None or original.conversa_id != obj.conversa_id:
+            return None
+        trecho = original.texto[:160] or "Anexo"
+        return {"id": original.pk, "autor_nome": original.autor.nome,
+                "trecho": trecho + "…" if len(original.texto) > len(trecho) else trecho}
 
     def get_anexo(self, obj):
         anexo = getattr(obj, "anexo", None)
@@ -100,6 +109,12 @@ class CriarMensagemSerializer(serializers.Serializer):
     client_id = serializers.UUIDField(required=False)
     texto = serializers.CharField(max_length=4000, trim_whitespace=True, required=False, allow_blank=True)
     arquivo = serializers.FileField(required=False, max_length=255)
+    resposta_a_id = serializers.IntegerField(required=False, allow_null=True, min_value=1, max_value=9223372036854775807)
+
+    def validate_resposta_a_id(self, valor):
+        if valor is not None and not self.context["conversa"].mensagens.filter(pk=valor).exists():
+            raise serializers.ValidationError("Selecione uma mensagem desta conversa.")
+        return valor
 
     def validate(self, attrs):
         attrs.setdefault("texto", "")

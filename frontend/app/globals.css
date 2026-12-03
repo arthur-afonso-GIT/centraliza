@@ -585,3 +585,23 @@ body {
 /* CHAT-02: reserve the scrollable area while connection/send states are visible. */
 .chats-messages { min-height: 0; }
 .chats-sync { margin: 0; padding: 6px 20px; font-size: 12px; color: var(--visat-muted); }
+.conversa-filtros-avancados { grid-column: 1 / -1; font-size: 12px; }
+.conversa-filtros-avancados summary { cursor: pointer; color: var(--visat-graphite); padding: 4px 0; }
+.conversa-filtros-opcoes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding-top: 8px; }
+.conversa-filtros-opcoes label:first-child { grid-column: auto; }
+.conversa-resultados button:focus-visible, .chats-messages li:focus { outline: 2px solid var(--visat-red); outline-offset: -2px; }
+.chats-message-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.chats-message-footer button { border: 0; background: none; color: var(--visat-red-dark); padding: 4px 0; font-size: 12px; }
+.chats-quote { display: grid; gap: 3px; min-width: 0; max-width: 100%; padding: 6px 9px; border: 0; border-inline-start: 2px solid var(--visat-red); background: var(--visat-soft); color: var(--visat-graphite); text-align: start; font-size: 12px; }
+.chats-quote span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chats-reply { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 20px; }
+.chat-page { padding-block: 22px; }
+.chat-page .page-heading { margin-bottom: 14px; }
+.chat-page .page-heading h1 { margin: 0; font-size: 27px; line-height: 1.25; }
+.chat-page .chats-layout { height: clamp(400px, calc(100dvh - 172px), 900px); min-height: 0; }
+.chat-page .chats-error { position: static; margin: 4px 12px; }
+.chats-composer input[type='search'] { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--visat-border); border-radius: 6px; background: white; color: var(--visat-graphite); }
+@media (max-width: 760px) {
+  .chat-page { padding-block: 16px; }
+  .chat-page .chats-layout { height: clamp(420px, calc(100dvh - 212px), 900px); }
+}

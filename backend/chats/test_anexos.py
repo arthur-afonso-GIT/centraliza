@@ -51,7 +51,6 @@ class AnexosChatTest(APITestCase):
         self.assertEqual(download["Cache-Control"], "private, no-store")
         self.assertEqual(download["X-Content-Type-Options"], "nosniff")
         self.assertEqual(b"".join(download.streaming_content), b"%PDF-1.4\nrelatorio")
-        download.close()
         self.assertEqual(self.client.delete(url).status_code, 403)
 
         vinculo = VinculoEquipe.objects.create(
@@ -75,6 +74,20 @@ class AnexosChatTest(APITestCase):
         self.assertEqual(repetido.data, primeiro.data)
         self.assertEqual(self.enviar(b"%PDF-1.4 outro", texto="Segue relatório", client_id=client_id).status_code, 409)
         self.assertEqual(AnexoConversa.objects.count(), 1)
+
+    def test_reenvio_multipart_preserva_anexo_e_citacao(self):
+        original = self.enviar().data
+        outra = self.client.post(self.url + "mensagens/", {"texto": "Outra"}, format="json").data
+        dados = {"texto": "Segue a resposta", "resposta_a_id": original["id"], "client_id": str(uuid4())}
+        resposta = self.enviar(**dados)
+        self.assertEqual(resposta.status_code, 201)
+        self.assertEqual(resposta.data["resposta_a"], {"id": original["id"], "autor_nome": self.autor.nome, "trecho": "Anexo"})
+        self.assertIsNotNone(resposta.data["anexo"])
+        repetida = self.enviar(**dados)
+        self.assertEqual((repetida.status_code, repetida.data), (200, resposta.data))
+        self.assertEqual(self.enviar(**{**dados, "resposta_a_id": outra["id"]}).status_code, 409)
+        self.assertEqual(MensagemConversa.objects.count(), 3)
+        self.assertEqual(AnexoConversa.objects.count(), 2)
 
     def test_remocao_e_expurgo_conservam_auditoria(self):
         resposta = self.enviar(texto="Segue relatório")

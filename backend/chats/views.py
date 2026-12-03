@@ -1,6 +1,5 @@
 from django.db import transaction
-from django.db.models import Case, CharField, When
-from django.db.models import Count, F, OuterRef, Subquery, Value
+from django.db.models import Case, CharField, Count, F, OuterRef, Q, Subquery, Value, When
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -52,7 +51,10 @@ def conversa_para_escrita(user, pk):
 
 
 def pagina_mensagens(request, conversa, p):
-    qs = filtrar_mensagens(conversa.mensagens.select_related("autor", "anexo"), p)
+    qs = filtrar_mensagens(conversa.mensagens.select_related("autor", "anexo", "resposta_a__autor"), p)
+    if "ancora" in p:
+        ancora = get_object_or_404(conversa.mensagens, pk=p["ancora"])
+        qs = qs.filter(Q(criada_em__lt=ancora.criada_em) | Q(criada_em=ancora.criada_em, id__lte=ancora.pk))
     if "apos" in p:
         qs = qs.filter(id__gt=p["apos"])
     rows, cursor = paginar(qs, request, p, f"mensagens:{conversa.pk}", asc="apos" in p)
@@ -106,10 +108,11 @@ class MensagemListView(APIView):
         try:
             with transaction.atomic():
                 conversa = conversa_para_escrita(request.user, pk)
-                serializer = CriarMensagemSerializer(data=request.data)
+                serializer = CriarMensagemSerializer(data=request.data, context={"conversa": conversa})
                 serializer.is_valid(raise_exception=True)
                 dados = serializer.validated_data
                 client_id = dados.get("client_id")
+                resposta_a_id = dados.get("resposta_a_id")
                 metadados = dados.get("metadados_anexo", {})
                 if client_id:
                     existente = MensagemConversa.objects.select_related("anexo").filter(
@@ -121,11 +124,13 @@ class MensagemListView(APIView):
                             all(getattr(anterior, chave) == valor for chave, valor in metadados.items())
                             if anterior else not metadados
                         )
-                        if existente.texto != dados["texto"] or bool(anterior) != bool(metadados) or not mesmos_metadados:
+                        if (existente.texto != dados["texto"] or existente.resposta_a_id != resposta_a_id
+                                or bool(anterior) != bool(metadados) or not mesmos_metadados):
                             return Response({"detail": "Identificador já utilizado para outra mensagem."}, status=status.HTTP_409_CONFLICT)
                         return Response(MensagemSerializer(existente).data)
                 mensagem = MensagemConversa.objects.create(
-                    conversa=conversa, autor=request.user, texto=dados["texto"], client_id=client_id,
+                    conversa=conversa, autor=request.user, texto=dados["texto"],
+                    client_id=client_id, resposta_a_id=resposta_a_id,
                 )
                 if metadados:
                     anexo = AnexoConversa(mensagem=mensagem, **metadados)

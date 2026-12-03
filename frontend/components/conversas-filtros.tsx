@@ -8,6 +8,7 @@ export default function ConversasFiltros({ conversas, selecionada, onSelecionar,
   const participantes = useMemo(() => [...new Map([...membros, ...conversas.flatMap(c => c.participantes)].map(p => [p.id, p])).values()].sort((a,b) => a.nome.localeCompare(b.nome, 'pt-BR')), [membros, conversas]);
   const datasValidas = filtrosValidos(filtros);
   const filtradas = datasValidas ? conversas : [];
+  const filtrosAtivos = Boolean(dataInicio || dataFim || participanteId);
   function limpar() {
     onFiltros({});
   }
@@ -17,6 +18,9 @@ export default function ConversasFiltros({ conversas, selecionada, onSelecionar,
         <input type="search" value={palavraChave} onChange={e => onFiltros({ ...filtros, palavraChave: e.target.value })}
           placeholder="Título, participantes ou mensagens" />
       </label>
+      <details className="conversa-filtros-avancados">
+        <summary>Filtros{filtrosAtivos ? ' ativos' : ''}</summary>
+        <div className="conversa-filtros-opcoes">
       <label>De
         <input type="date" value={dataInicio} onChange={e => onFiltros({ ...filtros, dataInicio: e.target.value })} />
       </label>
@@ -30,10 +34,11 @@ export default function ConversasFiltros({ conversas, selecionada, onSelecionar,
         </select>
       </label>
       <button type="button" className="secondary" onClick={limpar}>Limpar filtros</button>
+        </div>
+      </details>
     </div>
     {!datasValidas && <p role="alert">A data inicial não pode ser posterior à data final.</p>}
     {carregando && <output>Pesquisando conversas…</output>}
-    <p aria-live="polite">{filtradas.length} conversa{filtradas.length === 1 ? '' : 's'} carregada{filtradas.length === 1 ? '' : 's'}</p>
     {!filtradas.length ? <div className="empty-state"><h2>Nenhuma conversa encontrada</h2>
       <p>{conversas.length ? 'Experimente ajustar os filtros.' : 'Ainda não há conversas disponíveis.'}</p>
     </div> : <ul className="conversa-resultados">
