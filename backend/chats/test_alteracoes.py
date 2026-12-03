@@ -71,6 +71,21 @@ class AlteracoesMensagemTest(APITestCase):
             ("remocao", "Texto corrigido", self.autor.pk),
         ])
 
+    def test_citacao_mostra_texto_atual_e_depois_indica_remocao(self):
+        self.client.force_authenticate(self.gestor)
+        resposta = self.client.post(self.url + "mensagens/", {
+            "texto": "Recebido", "resposta_a_id": self.mensagem_id,
+        }, format="json")
+        self.assertEqual(resposta.status_code, 201)
+
+        self.client.force_authenticate(self.autor)
+        self.client.patch(self.mensagem_url, {"versao": 0, "texto": "Corrigida"}, format="json")
+        self.assertEqual(self.client.get(self.url).data["mensagens"][-1]["resposta_a"]["trecho"], "Corrigida")
+        self.client.delete(self.mensagem_url, {"versao": 1}, format="json")
+        citacao = self.client.get(self.url).data["mensagens"][-1]["resposta_a"]
+        self.assertEqual(citacao["id"], self.mensagem_id)
+        self.assertEqual(citacao["trecho"], "Mensagem removida")
+
     def test_gestor_nao_altera_mensagem_alheia_e_autor_perde_acesso_ao_sair(self):
         self.client.force_authenticate(self.gestor)
         self.assertEqual(self.client.patch(self.mensagem_url, {"versao": 0, "texto": "Alheia"}, format="json").status_code, 403)

@@ -100,6 +100,38 @@ class ConversasApiTest(APITestCase):
         self.client.force_authenticate(user=None)
         self.assertEqual(self.client.get("/api/conversas/").status_code, 401)
 
+    def test_citacao_paginada_e_reenvio_preservam_a_referencia(self):
+        conversa_id = self.criar().data["id"]
+        url = f"/api/conversas/{conversa_id}/mensagens/"
+        original = self.client.post(url, {"texto": "Original"}, format="json").data
+        outra = self.client.post(url, {"texto": "Outra mensagem"}, format="json").data
+        self.assertIsNone(original["resposta_a"])
+        self.client.force_authenticate(self.inspetor)
+        payload = {"texto": "Resposta", "resposta_a_id": original["id"], "client_id": "4bdfb97c-4bb9-4430-8072-57cb458ae9a6"}
+        criado = self.client.post(url, payload, format="json")
+        self.assertEqual(criado.status_code, 201)
+        self.assertEqual(criado.data["resposta_a"], {"id": original["id"], "autor_nome": self.gestor.nome, "trecho": "Original"})
+        self.assertEqual(self.client.get(url, {"limite": 1}).data["resultados"], [criado.data])
+        self.assertEqual(self.client.get(url, {"ancora": original["id"]}).data["resultados"], [original])
+        reenvio = self.client.post(url, payload, format="json")
+        self.assertEqual((reenvio.status_code, reenvio.data), (200, criado.data))
+        self.assertEqual(self.client.post(url, {**payload, "resposta_a_id": outra["id"]}, format="json").status_code, 409)
+        self.assertEqual(MensagemConversa.objects.filter(conversa_id=conversa_id).count(), 3)
+
+    def test_citacao_e_ancora_rejeitam_mensagem_de_outra_conversa(self):
+        alvo = self.criar().data["id"]
+        separada = self.criar().data["id"]
+        mensagem = self.client.post(f"/api/conversas/{separada}/mensagens/", {"texto": "Fora da conversa"}, format="json").data
+        url = f"/api/conversas/{alvo}/mensagens/"
+        for id_invalido in (mensagem["id"], mensagem["id"] + 1):
+            with self.subTest(id_invalido=id_invalido):
+                resposta = self.client.post(url, {"texto": "Resposta", "resposta_a_id": id_invalido}, format="json")
+                self.assertEqual(resposta.status_code, 400)
+                self.assertNotIn("Fora da conversa", str(resposta.data))
+                self.assertEqual(self.client.get(url, {"ancora": id_invalido}).status_code, 404)
+        self.client.force_authenticate(self.terceiro)
+        self.assertEqual(self.client.get(f"/api/conversas/{separada}/", {"ancora": mensagem["id"]}).status_code, 404)
+
     def test_reenvio_apos_resposta_perdida_nao_duplica_mensagem(self):
         conversa_id = self.criar().data["id"]
         url = f"/api/conversas/{conversa_id}/mensagens/"

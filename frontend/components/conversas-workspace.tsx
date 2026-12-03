@@ -4,7 +4,7 @@ import { ArrowLeft, MessageSquare, Paperclip, Plus, RefreshCw, Send, Trash2 } fr
 import { useRouter } from 'next/navigation';
 import { ApiError, type User } from '../lib/auth';
 import { EVENTO_LEITURA_CHAT, criarConversa, enviarMensagem, listarConversas, listarMembrosChat, obterConversa, removerAnexoConversa } from '../lib/conversas';
-import { filtrosValidos, type FiltrosConversa, type ConversaFiltravel, type MensagemConversa, type ParticipanteConversa } from '../lib/conversas-filtros';
+import { filtrosValidos, type CitacaoMensagem, type FiltrosConversa, type ConversaFiltravel, type MensagemConversa, type ParticipanteConversa } from '../lib/conversas-filtros';
 import { aplicarLeitura, conciliarLeituras } from '../lib/conversas-leitura';
 import { useConversaLeitura } from '../hooks/use-conversa-leitura';
 import ConversasFiltros from './conversas-filtros';
@@ -14,6 +14,12 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 const horario = (value: string) => new Intl.DateTimeFormat('pt-BR', {
   day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'America/Fortaleza',
 }).format(new Date(value));
+
+function trechoMensagem(mensagem: MensagemConversa): string {
+  if (mensagem.removida_em) return 'Mensagem removida';
+  const caracteres = [...mensagem.texto];
+  return caracteres.length > 160 ? caracteres.slice(0, 160).join('') + '…' : mensagem.texto || 'Anexo';
+}
 
 function versaoMaisRecente(anterior: MensagemConversa | undefined, nova: MensagemConversa): MensagemConversa {
   if (!anterior) return nova;
@@ -48,6 +54,8 @@ export default function ConversasWorkspace({ user }: { user: User }) {
   const [aberta, setAberta] = useState<ConversaFiltravel | null>(null);
   const [buscaHistorico, setBuscaHistorico] = useState('');
   const [buscaAplicada, setBuscaAplicada] = useState('');
+  const [ancoraHistorico, setAncoraHistorico] = useState<number | null>(null);
+  const focoMensagem = useRef<number | null>(null);
   const [cursorHistorico, setCursorHistorico] = useState<string | null>(null);
   const [maisMensagens, setMaisMensagens] = useState(false);
   const historicoVersao = useRef(0);
@@ -61,9 +69,10 @@ export default function ConversasWorkspace({ user }: { user: User }) {
   const [participanteIds, setParticipanteIds] = useState<number[]>([]);
   // Draft and retry identity belong to the conversation, including after switching threads.
   const [rascunhos, setRascunhos] = useState<Record<number, string>>({});
+  const [citacoes, setCitacoes] = useState<Record<number, CitacaoMensagem | null>>({});
   const [arquivos, setArquivos] = useState<Record<number, File | undefined>>({});
   const [removendoAnexo, setRemovendoAnexo] = useState<number | null>(null);
-  const envios = useRef<Record<number, { texto: string; arquivo?: File; clientId: string }>>({});
+  const envios = useRef<Record<number, { texto: string; arquivo?: File; respostaA?: number; clientId: string }>>({});
   const envioEmCurso = useRef(false);
   const [enviandoId, setEnviandoId] = useState<number | null>(null);
   const [errosEnvio, setErrosEnvio] = useState<Record<number, string>>({});
@@ -191,7 +200,10 @@ export default function ConversasWorkspace({ user }: { user: User }) {
   const aplicarAlteracoesConhecidas = useCallback((mensagens: MensagemConversa[]) =>
     mensagens.map(m => {
       const alterada = alteracoesConhecidas.current.get(m.id);
-      return alterada ? versaoMaisRecente(m, alterada) : m;
+      const atual = alterada ? versaoMaisRecente(m, alterada) : m;
+      if (!atual.resposta_a) return atual;
+      const citada = alteracoesConhecidas.current.get(atual.resposta_a.id);
+      return citada ? { ...atual, resposta_a: { ...atual.resposta_a, trecho: trechoMensagem(citada) } } : atual;
     }), []);
 
   const receberConversa = useCallback((nova: ConversaFiltravel) => {
@@ -209,7 +221,38 @@ export default function ConversasWorkspace({ user }: { user: User }) {
       ? { ...atual, mensagens: aplicarAlteracoesConhecidas(atual.mensagens) }
       : atual);
   }
-  const { erroLeitura, tentarLeitura } = useConversaLeitura(selecionada, mostrarConversa && !buscaAplicada, confirmarLeitura);
+  const citacaoSalva = selecionada ? citacoes[selecionada.id] : null;
+  const originalAtual = citacaoSalva && alteracoesConhecidas.current.get(citacaoSalva.id);
+  const citacao = originalAtual ? { ...citacaoSalva!, trecho: trechoMensagem(originalAtual) } : citacaoSalva;
+  const contextoHistorico = Boolean(buscaAplicada || ancoraHistorico);
+  const { erroLeitura, tentarLeitura } = useConversaLeitura(selecionada, mostrarConversa && !contextoHistorico, confirmarLeitura);
+
+  function mudarHistorico(busca: string, ancora: number | null = null) {
+    historicoVersao.current++;
+    prepend.current = null;
+    focoMensagem.current = ancora;
+    noFim.current = !ancora;
+    setNovasMensagens(false);
+    setCursorHistorico(null);
+    setAberta(c => c ? { ...c, mensagens: [] } : null);
+    setBuscaAplicada(busca);
+    setAncoraHistorico(ancora);
+  }
+
+  function focarOriginal(id: number) {
+    const alvo = listaRef.current?.querySelector<HTMLElement>(`[data-mensagem-id="${id}"]`);
+    if (!alvo) return false;
+    alvo.focus({ preventScroll: true });
+    alvo.scrollIntoView({ block: 'nearest' });
+    return true;
+  }
+
+  function abrirCitacao(id: number) {
+    if (focarOriginal(id)) return;
+    setBuscaHistorico('');
+    if (id === ancoraHistorico) atualizarRef.current();
+    else mudarHistorico('', id);
+  }
 
   function selecionar(id: number) {
     if (id === selecionadaId && mostrarConversa) return;
@@ -220,7 +263,8 @@ export default function ConversasWorkspace({ user }: { user: User }) {
     setErroAtualizacao('');
     setEstadoAtualizacao('');
     historicoVersao.current++;
-    setBuscaHistorico(''); setBuscaAplicada(''); setCursorHistorico(null);
+    focoMensagem.current = null;
+    setBuscaHistorico(''); setBuscaAplicada(''); setAncoraHistorico(null); setCursorHistorico(null);
     setAberta(conversas?.find(c => c.id === id) ?? null);
     setSelecionadaId(id);
     setMostrarConversa(true);
@@ -247,15 +291,15 @@ export default function ConversasWorkspace({ user }: { user: User }) {
         const apos = ultimoId;
         do {
           const nova: ConversaFiltravel = await obterConversa(selecionadaId!, controller.signal,
-            { palavraChave: buscaAplicada, ...(inicial || buscaAplicada ? {} : { apos }), cursor, alteracoesApos: cursorAlteracoes });
+            { palavraChave: buscaAplicada, ancora: ancoraHistorico, ...(inicial || contextoHistorico ? {} : { apos }), cursor, alteracoesApos: cursorAlteracoes });
           if (controller.signal.aborted || versao !== historicoVersao.current) return;
           cursorAlteracoes = nova.cursor_alteracoes ?? cursorAlteracoes;
           const conhecidas = alteracoesConhecidas.current;
           for (const mensagem of nova.mensagens_alteradas ?? []) {
             conhecidas.set(mensagem.id, versaoMaisRecente(conhecidas.get(mensagem.id), mensagem));
           }
-          if (inicial || (buscaAplicada && recarregarBusca)) setCursorHistorico(nova.proximo_cursor ?? null);
-          if (buscaAplicada) {
+          if (inicial || (contextoHistorico && recarregarBusca)) setCursorHistorico(nova.proximo_cursor ?? null);
+          if (contextoHistorico) {
             const substituir = inicial || recarregarBusca;
             setAberta(atual => {
               const pagina = substituir ? nova : atual;
@@ -263,15 +307,20 @@ export default function ConversasWorkspace({ user }: { user: User }) {
             });
           } else receberConversa(nova);
           for (const m of nova.mensagens) ultimoId = Math.max(ultimoId, m.id);
-          cursor = !inicial && !buscaAplicada ? nova.proximo_cursor ?? null : null;
+          cursor = !inicial && !contextoHistorico ? nova.proximo_cursor ?? null : null;
         } while (cursor);
         inicial = false;
         if (controller.signal.aborted) return;
         setErroAtualizacao('');
-        setEstadoAtualizacao(buscaAplicada ? 'Resultado da busca no histórico. Limpe a busca para acompanhar mensagens novas.' : 'Mensagens atualizadas. Atualização automática a cada 15 segundos.');
+        setEstadoAtualizacao(contextoHistorico ? 'Você está consultando o histórico.' : 'Mensagens atualizadas. Atualização automática a cada 15 segundos.');
       } catch (reason) {
         if (controller.signal.aborted) return;
         if (reason instanceof ApiError && reason.status === 401) router.replace('/login');
+        if (ancoraHistorico && reason instanceof ApiError && reason.status === 404) {
+          setErroAtualizacao('A mensagem original está indisponível.');
+          setEstadoAtualizacao('');
+          return;
+        }
         if (reason instanceof ApiError && [403, 404].includes(reason.status)) { setAberta(null); setSelecionadaId(null); setTentativa(v => v + 1); }
         setErroAtualizacao('Não foi possível atualizar as mensagens. Tente novamente.');
         setEstadoAtualizacao('');
@@ -283,18 +332,20 @@ export default function ConversasWorkspace({ user }: { user: User }) {
     atualizarRef.current = () => { void atualizar(true); };
     void atualizar();
     return () => { controller.abort(); window.clearTimeout(timer); atualizarRef.current = () => {}; };
-  }, [selecionadaId, mostrarConversa, receberConversa, router, buscaAplicada, aplicarAlteracoesConhecidas]);
+  }, [selecionadaId, mostrarConversa, receberConversa, router, buscaAplicada, ancoraHistorico, contextoHistorico, aplicarAlteracoesConhecidas]);
 
   useLayoutEffect(() => {
     const lista = listaRef.current;
     const ultima = selecionada?.mensagens.at(-1)?.id;
-    if (lista && prepend.current) {
+    if (focoMensagem.current && focarOriginal(focoMensagem.current)) {
+      focoMensagem.current = null;
+    } else if (lista && prepend.current) {
       lista.scrollTop = prepend.current.top + lista.scrollHeight - prepend.current.height;
       prepend.current = null;
     } else if (lista && noFim.current) lista.scrollTop = lista.scrollHeight;
-    else if (ultima !== ultimaMensagem.current) setNovasMensagens(true);
+    else if (!contextoHistorico && ultima !== ultimaMensagem.current) setNovasMensagens(true);
     ultimaMensagem.current = ultima;
-  }, [selecionada?.mensagens, selecionadaId, mostrarConversa]);
+  }, [selecionada?.mensagens, selecionadaId, mostrarConversa, contextoHistorico]);
 
   async function criar(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -313,30 +364,38 @@ export default function ConversasWorkspace({ user }: { user: User }) {
     event.preventDefault();
     if (!selecionada || (!rascunho.trim() && !arquivo) || envioEmCurso.current) return;
     const id = selecionada.id;
+    const versao = historicoVersao.current;
     const texto = rascunho.trim();
+    const respostaA = citacao?.id;
     const anterior = envios.current[id];
-    const envio = anterior?.texto === texto && anterior.arquivo === arquivo
-      ? anterior : { texto, arquivo, clientId: crypto.randomUUID() };
+    const envio = anterior?.texto === texto && anterior.arquivo === arquivo && anterior.respostaA === respostaA
+      ? anterior : { texto, arquivo, respostaA, clientId: crypto.randomUUID() };
     envios.current[id] = envio;
     envioEmCurso.current = true;
     setEnviandoId(id);
     setErrosEnvio(items => ({ ...items, [id]: '' }));
     try {
-      const mensagem = await enviarMensagem(id, texto, envio.clientId, arquivo);
+      const mensagem = await enviarMensagem(id, texto, envio.clientId, { arquivo: envio.arquivo, respostaA: envio.respostaA });
       const atualizada = versaoMaisRecente(alteracoesConhecidas.current.get(mensagem.id), mensagem);
-      setAberta(item => {
-        if (item?.id !== id) return item;
-        const final = versaoMaisRecente(item.mensagens.find(m => m.id === mensagem.id), atualizada);
-        return {
-          ...item, mensagens: [...item.mensagens.filter(m => m.id !== final.id), final]
-            .sort((a, b) => a.criada_em.localeCompare(b.criada_em) || a.id - b.id),
-          atualizada_em: mensagem.criada_em,
-        };
-      });
-      setConversas(items => items?.map(c => c.id === id ? {
-        ...c, ultima_mensagem: atualizada.removida_em ? 'Mensagem removida' : atualizada.texto || 'Anexo',
-      } : c) ?? null);
+      if (versao === historicoVersao.current) {
+        if (contextoHistorico) {
+          setBuscaHistorico('');
+          mudarHistorico('');
+        } else {
+          setAberta(item => {
+            if (item?.id !== id) return item;
+            const final = versaoMaisRecente(item.mensagens.find(m => m.id === mensagem.id), atualizada);
+            return {
+              ...item, mensagens: [...item.mensagens.filter(m => m.id !== final.id), final]
+                .sort((a, b) => a.criada_em.localeCompare(b.criada_em) || a.id - b.id),
+              atualizada_em: mensagem.criada_em,
+            };
+          });
+        }
+      }
+      setConversas(items => items?.map(c => c.id === id ? { ...c, ultima_mensagem: atualizada.removida_em ? 'Mensagem removida' : atualizada.texto || 'Anexo' } : c) ?? null);
       setRascunhos(items => ({ ...items, [id]: '' }));
+      setCitacoes(items => ({ ...items, [id]: null }));
       setArquivos(items => ({ ...items, [id]: undefined }));
       delete envios.current[id];
     } catch (reason) {
@@ -371,7 +430,7 @@ export default function ConversasWorkspace({ user }: { user: User }) {
     const versao = historicoVersao.current;
     setMaisMensagens(true);
     try {
-      const nova = await obterConversa(selecionadaId, undefined, { palavraChave: buscaAplicada, cursor: cursorHistorico });
+      const nova = await obterConversa(selecionadaId, undefined, { palavraChave: buscaAplicada, ancora: ancoraHistorico, cursor: cursorHistorico });
       if (versao !== historicoVersao.current) return;
       const lista = listaRef.current;
       if (lista) prepend.current = { height: lista.scrollHeight, top: lista.scrollTop };
@@ -412,32 +471,46 @@ export default function ConversasWorkspace({ user }: { user: User }) {
         <output className="chats-sync">{estadoAtualizacao}</output>
         {erroLeitura && <div className="chats-error" role="alert">Não foi possível registrar a leitura. <button className="secondary" onClick={tentarLeitura}>Tentar novamente</button></div>}
         {erroAtualizacao && <div className="chats-error" role="alert">{erroAtualizacao} <button className="secondary" onClick={() => atualizarRef.current()}>Tentar atualizar novamente</button></div>}
-        <form className="chats-composer" onSubmit={event => { event.preventDefault(); if (buscaHistorico.trim() === buscaAplicada) { atualizarRef.current(); return; } historicoVersao.current++; setCursorHistorico(null); setAberta(c => c ? { ...c, mensagens: [] } : null); setBuscaAplicada(buscaHistorico.trim()); }}><label htmlFor="busca-historico">Buscar no histórico</label><div><input id="busca-historico" type="search" maxLength={200} value={buscaHistorico} onChange={e => setBuscaHistorico(e.target.value)} /><button className="secondary">Buscar mensagens</button></div></form>
+        <form className="chats-composer" onSubmit={event => { event.preventDefault(); const busca = buscaHistorico.trim(); if (busca === buscaAplicada && !ancoraHistorico) atualizarRef.current(); else mudarHistorico(busca); }}><label htmlFor="busca-historico">Buscar no histórico</label><div><input id="busca-historico" type="search" maxLength={200} value={buscaHistorico} onChange={e => setBuscaHistorico(e.target.value)} /><button className="secondary">Buscar mensagens</button></div></form>
+        {contextoHistorico && <button type="button" className="secondary" onClick={() => { setBuscaHistorico(''); mudarHistorico(''); }}>Voltar às mensagens recentes</button>}
         {cursorHistorico && <button className="secondary" disabled={maisMensagens} onClick={carregarHistorico}>{maisMensagens ? 'Carregando…' : 'Carregar mensagens anteriores'}</button>}
-        <ol ref={listaRef} onScroll={() => { const lista = listaRef.current; if (lista) { noFim.current = lista.scrollHeight - lista.scrollTop - lista.clientHeight < 48; if (noFim.current) setNovasMensagens(false); } }} className="chats-messages" aria-label="Mensagens">{selecionada.mensagens.length ? selecionada.mensagens.map(message => <li key={message.id} className={message.autor_id === user.id ? 'mine' : ''}><strong>{message.autor_id === user.id ? 'Você' : message.autor_nome}</strong>{message.removida_em ? <p>Mensagem removida</p> : message.texto && <p>{message.texto}</p>}
-          {message.anexo?.removido && <p>Anexo removido</p>}
-          {message.anexo && !message.anexo.removido && <div className="chats-attachment">
-            <a href={message.anexo.download_url} download><Paperclip size={16} aria-hidden="true" />{message.anexo.nome_original}</a>
-            {message.autor_id === user.id && <AlertDialog>
-              <AlertDialogTrigger className="icon-action danger" aria-label="Remover anexo" disabled={removendoAnexo !== null}><Trash2 size={16} /></AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>Remover este anexo?</AlertDialogTitle>
-                  <AlertDialogDescription>O arquivo deixará de ficar disponível na conversa.</AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>Voltar</AlertDialogCancel>
-                  <AlertDialogAction className="danger-action" onClick={() => removerAnexo(selecionada.id, message)}>Remover anexo</AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>}
-          </div>}
-          {!message.removida_em && message.editada_em && <small className="chats-message-edited">Editada · {horario(message.editada_em)}</small>}
-          {message.autor_id === user.id && <AcoesMensagemChat conversaId={selecionada.id} mensagem={message} onAlterada={mensagemAlterada} />}
-          <time dateTime={message.criada_em}>{horario(message.criada_em)}</time></li>) : <li className="chats-no-messages">Nenhuma mensagem ainda. Envie a primeira para iniciar a conversa.</li>}</ol>
+        <ol ref={listaRef} onScroll={() => { const lista = listaRef.current; if (lista) { noFim.current = lista.scrollHeight - lista.scrollTop - lista.clientHeight < 48; if (noFim.current) setNovasMensagens(false); } }} className="chats-messages" aria-label="Mensagens">
+          {selecionada.mensagens.length ? selecionada.mensagens.map(message => <li key={message.id} data-mensagem-id={message.id} tabIndex={-1} className={message.autor_id === user.id ? 'mine' : ''}>
+            <strong>{message.autor_id === user.id ? 'Você' : message.autor_nome}</strong>
+            {message.resposta_a && <button type="button" className="chats-quote" onClick={() => abrirCitacao(message.resposta_a!.id)} aria-label={`Ir à mensagem de ${message.resposta_a.autor_nome}`}><strong>{message.resposta_a.autor_nome}</strong><span>{message.resposta_a.trecho}</span></button>}
+            {message.removida_em ? <p>Mensagem removida</p> : message.texto && <p>{message.texto}</p>}
+            {message.anexo?.removido && <p>Anexo removido</p>}
+            {message.anexo && !message.anexo.removido && <div className="chats-attachment">
+              <a href={message.anexo.download_url} download><Paperclip size={16} aria-hidden="true" />{message.anexo.nome_original}</a>
+              {message.autor_id === user.id && <AlertDialog>
+                <AlertDialogTrigger className="icon-action danger" aria-label="Remover anexo" disabled={removendoAnexo !== null}><Trash2 size={16} /></AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Remover este anexo?</AlertDialogTitle>
+                    <AlertDialogDescription>O arquivo deixará de ficar disponível na conversa.</AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>Voltar</AlertDialogCancel>
+                    <AlertDialogAction className="danger-action" onClick={() => removerAnexo(selecionada.id, message)}>Remover anexo</AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>}
+            </div>}
+            {!message.removida_em && message.editada_em && <small className="chats-message-edited">Editada · {horario(message.editada_em)}</small>}
+            {message.autor_id === user.id && <AcoesMensagemChat conversaId={selecionada.id} mensagem={message} onAlterada={mensagemAlterada} />}
+            <div className="chats-message-footer">
+              {!message.removida_em && <button type="button" disabled={enviandoId === selecionada.id} onClick={() => {
+                setCitacoes(items => ({ ...items, [selecionada.id]: { id: message.id, autor_nome: message.autor_nome, trecho: trechoMensagem(message) } }));
+                document.getElementById('mensagem-conversa')?.focus();
+              }}>Responder</button>}
+              <time dateTime={message.criada_em}>{horario(message.criada_em)}</time>
+            </div>
+          </li>) : <li className="chats-no-messages">{contextoHistorico ? 'Nenhuma mensagem neste trecho.' : 'Nenhuma mensagem ainda. Envie a primeira para iniciar a conversa.'}</li>}
+        </ol>
         {novasMensagens && <button className="secondary" onClick={() => { const lista = listaRef.current; if (lista) lista.scrollTop = lista.scrollHeight; noFim.current = true; setNovasMensagens(false); }}>Ver novas mensagens</button>}
         {errosEnvio[selecionada.id] && <p className="chats-error" role="alert">{errosEnvio[selecionada.id]}</p>}
         {enviandoId === selecionada.id && <output className="chats-sync">Enviando mensagem…</output>}
+        {citacao && <div className="chats-reply" aria-label="Mensagem citada"><div className="chats-quote"><strong>Respondendo a {citacao.autor_nome}</strong><span>{citacao.trecho}</span></div><button type="button" className="secondary" disabled={enviandoId === selecionada.id} onClick={() => setCitacoes(items => ({ ...items, [selecionada.id]: null }))}>Cancelar resposta</button></div>}
         <form className="chats-composer" onSubmit={enviar}><label htmlFor="mensagem-conversa">Mensagem</label><div><textarea id="mensagem-conversa" maxLength={4000} rows={2} value={rascunho} disabled={enviandoId === selecionada.id} onChange={event => setRascunhos(items => ({ ...items, [selecionada.id]: event.target.value }))} placeholder="Escreva uma mensagem para a equipe" /><button className="primary" disabled={enviandoId !== null || (!rascunho.trim() && !arquivo)} aria-label={errosEnvio[selecionada.id] ? "Tentar enviar novamente" : "Enviar mensagem"}><Send size={18} /><span>{enviandoId === selecionada.id ? "Enviando…" : errosEnvio[selecionada.id] ? "Tentar novamente" : "Enviar"}</span></button></div>
           <div className="chats-attachment">
             <label htmlFor="arquivo-conversa">Anexar arquivo (PDF, JPEG ou PNG, até 10 MB)</label>

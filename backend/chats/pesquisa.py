@@ -26,8 +26,11 @@ class Parametros(serializers.Serializer):
     cursor = serializers.CharField(required=False, max_length=2048)
     apos = serializers.IntegerField(required=False, min_value=0)
     alteracoes_apos = serializers.IntegerField(required=False, min_value=0, max_value=9223372036854775807)
+    ancora = serializers.IntegerField(required=False, min_value=1, max_value=9223372036854775807)
 
     def validate(self, attrs):
+        if "ancora" in attrs and "apos" in attrs:
+            raise serializers.ValidationError("Escolha apenas um ponto de referência para a paginação.")
         if attrs.get("inicio") and attrs.get("fim") and attrs["inicio"] > attrs["fim"]:
             raise serializers.ValidationError("A data inicial não pode ser posterior à data final.")
         if attrs.get("fim") and attrs["fim"].year == 9999:

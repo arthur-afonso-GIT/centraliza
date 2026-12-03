@@ -8,7 +8,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('chats', '0005_anexoconversa'),
+        ('chats', '0006_mensagem_resposta_a'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

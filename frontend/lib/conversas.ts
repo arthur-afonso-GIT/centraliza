@@ -9,7 +9,7 @@ async function resposta<T>(response: Response): Promise<T> {
 }
 
 export type Pagina<T> = { resultados: T[]; proximo_cursor: string | null };
-export type ConsultaChat = FiltrosConversa & { cursor?: string | null; apos?: number; alteracoesApos?: number };
+export type ConsultaChat = FiltrosConversa & { cursor?: string | null; apos?: number; alteracoesApos?: number; ancora?: number | null };
 function parametros(f: ConsultaChat = {}) {
   const p = new URLSearchParams();
   if (f.palavraChave?.trim()) p.set('palavra', f.palavraChave.trim());
@@ -19,6 +19,7 @@ function parametros(f: ConsultaChat = {}) {
   if (f.cursor) p.set('cursor', f.cursor);
   if (f.apos !== undefined) p.set('apos', String(f.apos));
   if (f.alteracoesApos !== undefined) p.set('alteracoes_apos', String(f.alteracoesApos));
+  if (f.ancora != null) p.set('ancora', String(f.ancora));
   return p.size ? `?${p}` : '';
 }
 export async function listarConversas(signal?: AbortSignal, filtros: ConsultaChat = {}) {
@@ -52,9 +53,9 @@ export async function obterConversa(conversaId: number, signal?: AbortSignal, co
   return resposta<ConversaFiltravel>(await fetch(`/api/conversas/${conversaId}/${parametros(consulta)}`, { credentials: 'same-origin', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000) }));
 }
 
-export async function enviarMensagem(conversaId: number, texto: string, clientId: string, arquivo?: File) {
+export async function enviarMensagem(conversaId: number, texto: string, clientId: string, { arquivo, respostaA }: { arquivo?: File; respostaA?: number } = {}) {
   const token = await csrfToken();
-  const dados = { texto, client_id: clientId };
+  const dados = { texto, client_id: clientId, resposta_a_id: respostaA };
   const headers: Record<string, string> = { 'X-CSRFToken': token };
   let body: FormData | string;
   if (arquivo) {
@@ -62,6 +63,7 @@ export async function enviarMensagem(conversaId: number, texto: string, clientId
     body.set('texto', dados.texto);
     body.set('client_id', dados.client_id);
     body.set('arquivo', arquivo);
+    if (respostaA !== undefined) body.set('resposta_a_id', String(respostaA));
   } else {
     headers['Content-Type'] = 'application/json';
     body = JSON.stringify(dados);

@@ -1,5 +1,6 @@
 /** Tipos e validação de entrada; a filtragem de conteúdo é feita pela API. */
 export type ParticipanteConversa = { id: number; nome: string };
+export type CitacaoMensagem = { id: number; autor_nome: string; trecho: string };
 export type AnexoConversa =
   | { id: number; removido: true }
   | { id: number; removido?: false; nome_original: string; tamanho: number; download_url: string };
@@ -11,6 +12,7 @@ export type MensagemConversa = {
   autor_id: number;
   autor_nome: string;
   anexo?: AnexoConversa | null;
+  resposta_a?: CitacaoMensagem | null;
   versao?: number;
   editada_em?: string | null;
   removida_em?: string | null;
