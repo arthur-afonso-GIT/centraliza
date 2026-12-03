@@ -599,6 +599,7 @@ body {
 .chat-page .page-heading { margin-bottom: 14px; }
 .chat-page .page-heading h1 { margin: 0; font-size: 27px; line-height: 1.25; }
 .chat-page .chats-layout { height: clamp(400px, calc(100dvh - 172px), 900px); min-height: 0; }
+.chat-page .chats-error { position: static; margin: 4px 12px; }
 .chats-composer input[type='search'] { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--visat-border); border-radius: 6px; background: white; color: var(--visat-graphite); }
 @media (max-width: 760px) {
   .chat-page { padding-block: 16px; }
