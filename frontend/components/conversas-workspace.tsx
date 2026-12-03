@@ -4,7 +4,7 @@ import { ArrowLeft, MessageSquare, Plus, RefreshCw, Send } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { ApiError, type User } from '../lib/auth';
 import { EVENTO_LEITURA_CHAT, criarConversa, enviarMensagem, listarConversas, listarMembrosChat, obterConversa } from '../lib/conversas';
-import { filtrosValidos, type FiltrosConversa, type ConversaFiltravel, type ParticipanteConversa } from '../lib/conversas-filtros';
+import { filtrosValidos, type CitacaoMensagem, type FiltrosConversa, type ConversaFiltravel, type ParticipanteConversa } from '../lib/conversas-filtros';
 import { aplicarLeitura, conciliarLeituras } from '../lib/conversas-leitura';
 import { useConversaLeitura } from '../hooks/use-conversa-leitura';
 import ConversasFiltros from './conversas-filtros';
@@ -38,6 +38,8 @@ export default function ConversasWorkspace({ user }: { user: User }) {
   const [aberta, setAberta] = useState<ConversaFiltravel | null>(null);
   const [buscaHistorico, setBuscaHistorico] = useState('');
   const [buscaAplicada, setBuscaAplicada] = useState('');
+  const [ancoraHistorico, setAncoraHistorico] = useState<number | null>(null);
+  const focoMensagem = useRef<number | null>(null);
   const [cursorHistorico, setCursorHistorico] = useState<string | null>(null);
   const [maisMensagens, setMaisMensagens] = useState(false);
   const historicoVersao = useRef(0);
@@ -51,7 +53,8 @@ export default function ConversasWorkspace({ user }: { user: User }) {
   const [participanteIds, setParticipanteIds] = useState<number[]>([]);
   // Draft and retry identity belong to the conversation, including after switching threads.
   const [rascunhos, setRascunhos] = useState<Record<number, string>>({});
-  const envios = useRef<Record<number, { texto: string; clientId: string }>>({});
+  const [citacoes, setCitacoes] = useState<Record<number, CitacaoMensagem | null>>({});
+  const envios = useRef<Record<number, { texto: string; respostaA?: number; clientId: string }>>({});
   const envioEmCurso = useRef(false);
   const [enviandoId, setEnviandoId] = useState<number | null>(null);
   const [errosEnvio, setErrosEnvio] = useState<Record<number, string>>({});
@@ -176,7 +179,36 @@ export default function ConversasWorkspace({ user }: { user: User }) {
   const receberConversa = useCallback((nova: ConversaFiltravel) => {
     setAberta(atual => atual?.id === nova.id ? combinarConversa(atual, nova, user.id) : atual);
   }, [user.id]);
-  const { erroLeitura, tentarLeitura } = useConversaLeitura(selecionada, mostrarConversa && !buscaAplicada, confirmarLeitura);
+  const citacao = selecionada ? citacoes[selecionada.id] : null;
+  const contextoHistorico = Boolean(buscaAplicada || ancoraHistorico);
+  const { erroLeitura, tentarLeitura } = useConversaLeitura(selecionada, mostrarConversa && !contextoHistorico, confirmarLeitura);
+
+  function mudarHistorico(busca: string, ancora: number | null = null) {
+    historicoVersao.current++;
+    prepend.current = null;
+    focoMensagem.current = ancora;
+    noFim.current = !ancora;
+    setNovasMensagens(false);
+    setCursorHistorico(null);
+    setAberta(c => c ? { ...c, mensagens: [] } : null);
+    setBuscaAplicada(busca);
+    setAncoraHistorico(ancora);
+  }
+
+  function focarOriginal(id: number) {
+    const alvo = listaRef.current?.querySelector<HTMLElement>(`[data-mensagem-id="${id}"]`);
+    if (!alvo) return false;
+    alvo.focus({ preventScroll: true });
+    alvo.scrollIntoView({ block: 'nearest' });
+    return true;
+  }
+
+  function abrirCitacao(id: number) {
+    if (focarOriginal(id)) return;
+    setBuscaHistorico('');
+    if (id === ancoraHistorico) atualizarRef.current();
+    else mudarHistorico('', id);
+  }
 
   function selecionar(id: number) {
     if (id === selecionadaId && mostrarConversa) return;
@@ -187,7 +219,8 @@ export default function ConversasWorkspace({ user }: { user: User }) {
     setErroAtualizacao('');
     setEstadoAtualizacao('');
     historicoVersao.current++;
-    setBuscaHistorico(''); setBuscaAplicada(''); setCursorHistorico(null);
+    focoMensagem.current = null;
+    setBuscaHistorico(''); setBuscaAplicada(''); setAncoraHistorico(null); setCursorHistorico(null);
     setAberta(conversas?.find(c => c.id === id) ?? null);
     setSelecionadaId(id);
     setMostrarConversa(true);
@@ -212,44 +245,51 @@ export default function ConversasWorkspace({ user }: { user: User }) {
         const apos = ultimoId;
         do {
           const nova: ConversaFiltravel = await obterConversa(selecionadaId!, controller.signal,
-            { palavraChave: buscaAplicada, ...(inicial || buscaAplicada ? {} : { apos }), cursor });
+            { palavraChave: buscaAplicada, ancora: ancoraHistorico, ...(inicial || contextoHistorico ? {} : { apos }), cursor });
           if (controller.signal.aborted || versao !== historicoVersao.current) return;
-          if (inicial || buscaAplicada) setCursorHistorico(nova.proximo_cursor ?? null);
-          if (buscaAplicada) setAberta(nova);
+          if (inicial || contextoHistorico) setCursorHistorico(nova.proximo_cursor ?? null);
+          if (contextoHistorico) setAberta(nova);
           else receberConversa(nova);
           for (const m of nova.mensagens) ultimoId = Math.max(ultimoId, m.id);
-          cursor = !inicial && !buscaAplicada ? nova.proximo_cursor ?? null : null;
+          cursor = !inicial && !contextoHistorico ? nova.proximo_cursor ?? null : null;
         } while (cursor);
         inicial = false;
         if (controller.signal.aborted) return;
         setErroAtualizacao('');
-        setEstadoAtualizacao(buscaAplicada ? 'Resultado da busca no histórico. Limpe a busca para acompanhar mensagens novas.' : 'Mensagens atualizadas. Atualização automática a cada 15 segundos.');
+        setEstadoAtualizacao(contextoHistorico ? 'Você está consultando o histórico.' : 'Mensagens atualizadas. Atualização automática a cada 15 segundos.');
       } catch (reason) {
         if (controller.signal.aborted) return;
         if (reason instanceof ApiError && reason.status === 401) router.replace('/login');
+        if (ancoraHistorico && reason instanceof ApiError && reason.status === 404) {
+          setErroAtualizacao('A mensagem original está indisponível.');
+          setEstadoAtualizacao('');
+          return;
+        }
         if (reason instanceof ApiError && [403, 404].includes(reason.status)) { setAberta(null); setSelecionadaId(null); setTentativa(v => v + 1); }
         setErroAtualizacao('Não foi possível atualizar as mensagens. Tente novamente.');
         setEstadoAtualizacao('');
       } finally {
         emCurso = false;
-        if (!controller.signal.aborted && !buscaAplicada) timer = window.setTimeout(atualizar, 15000);
+        if (!controller.signal.aborted && !contextoHistorico) timer = window.setTimeout(atualizar, 15000);
       }
     }
     atualizarRef.current = atualizar;
     void atualizar();
     return () => { controller.abort(); window.clearTimeout(timer); atualizarRef.current = () => {}; };
-  }, [selecionadaId, mostrarConversa, receberConversa, router, buscaAplicada]);
+  }, [selecionadaId, mostrarConversa, receberConversa, router, buscaAplicada, ancoraHistorico, contextoHistorico]);
 
   useLayoutEffect(() => {
     const lista = listaRef.current;
     const ultima = selecionada?.mensagens.at(-1)?.id;
-    if (lista && prepend.current) {
+    if (focoMensagem.current && focarOriginal(focoMensagem.current)) {
+      focoMensagem.current = null;
+    } else if (lista && prepend.current) {
       lista.scrollTop = prepend.current.top + lista.scrollHeight - prepend.current.height;
       prepend.current = null;
     } else if (lista && noFim.current) lista.scrollTop = lista.scrollHeight;
-    else if (ultima !== ultimaMensagem.current) setNovasMensagens(true);
+    else if (!contextoHistorico && ultima !== ultimaMensagem.current) setNovasMensagens(true);
     ultimaMensagem.current = ultima;
-  }, [selecionada?.mensagens, selecionadaId, mostrarConversa]);
+  }, [selecionada?.mensagens, selecionadaId, mostrarConversa, contextoHistorico]);
 
   async function criar(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -268,20 +308,31 @@ export default function ConversasWorkspace({ user }: { user: User }) {
     event.preventDefault();
     if (!selecionada || !rascunho.trim() || envioEmCurso.current) return;
     const id = selecionada.id;
+    const versao = historicoVersao.current;
     const texto = rascunho.trim();
-    const envio = envios.current[id]?.texto === texto ? envios.current[id] : { texto, clientId: crypto.randomUUID() };
+    const respostaA = citacao?.id;
+    const anterior = envios.current[id];
+    const envio = anterior?.texto === texto && anterior.respostaA === respostaA ? anterior : { texto, respostaA, clientId: crypto.randomUUID() };
     envios.current[id] = envio;
     envioEmCurso.current = true;
     setEnviandoId(id);
     setErrosEnvio(items => ({ ...items, [id]: '' }));
     try {
-      const mensagem = await enviarMensagem(id, texto, envio.clientId);
-      setAberta(item => !item || item.id !== id ? item : {
-        ...item, mensagens: [...item.mensagens.filter(m => m.id !== mensagem.id), mensagem]
-          .sort((a,b) => a.criada_em.localeCompare(b.criada_em) || a.id-b.id), atualizada_em: mensagem.criada_em,
-      });
+      const mensagem = await enviarMensagem(id, texto, envio.clientId, envio.respostaA);
+      if (versao === historicoVersao.current) {
+        if (contextoHistorico) {
+          setBuscaHistorico('');
+          mudarHistorico('');
+        } else {
+          setAberta(item => !item || item.id !== id ? item : {
+            ...item, mensagens: [...item.mensagens.filter(m => m.id !== mensagem.id), mensagem]
+              .sort((a,b) => a.criada_em.localeCompare(b.criada_em) || a.id-b.id), atualizada_em: mensagem.criada_em,
+          });
+        }
+      }
       setConversas(items => items?.map(c => c.id === id ? { ...c, ultima_mensagem: mensagem.texto } : c) ?? null);
       setRascunhos(items => ({ ...items, [id]: '' }));
+      setCitacoes(items => ({ ...items, [id]: null }));
       delete envios.current[id];
     } catch (reason) {
       if (reason instanceof ApiError && reason.status === 401) router.replace('/login');
@@ -293,7 +344,7 @@ export default function ConversasWorkspace({ user }: { user: User }) {
     const versao = historicoVersao.current;
     setMaisMensagens(true);
     try {
-      const nova = await obterConversa(selecionadaId, undefined, { palavraChave: buscaAplicada, cursor: cursorHistorico });
+      const nova = await obterConversa(selecionadaId, undefined, { palavraChave: buscaAplicada, ancora: ancoraHistorico, cursor: cursorHistorico });
       if (versao !== historicoVersao.current) return;
       const lista = listaRef.current;
       if (lista) prepend.current = { height: lista.scrollHeight, top: lista.scrollTop };
@@ -334,12 +385,27 @@ export default function ConversasWorkspace({ user }: { user: User }) {
         <output className="chats-sync">{estadoAtualizacao}</output>
         {erroLeitura && <div className="chats-error" role="alert">Não foi possível registrar a leitura. <button className="secondary" onClick={tentarLeitura}>Tentar novamente</button></div>}
         {erroAtualizacao && <div className="chats-error" role="alert">{erroAtualizacao} <button className="secondary" onClick={() => atualizarRef.current()}>Tentar atualizar novamente</button></div>}
-        <form className="chats-composer" onSubmit={event => { event.preventDefault(); if (buscaHistorico.trim() === buscaAplicada) { atualizarRef.current(); return; } historicoVersao.current++; setCursorHistorico(null); setAberta(c => c ? { ...c, mensagens: [] } : null); setBuscaAplicada(buscaHistorico.trim()); }}><label htmlFor="busca-historico">Buscar no histórico</label><div><input id="busca-historico" type="search" maxLength={200} value={buscaHistorico} onChange={e => setBuscaHistorico(e.target.value)} /><button className="secondary">Buscar mensagens</button></div></form>
+        <form className="chats-composer" onSubmit={event => { event.preventDefault(); const busca = buscaHistorico.trim(); if (busca === buscaAplicada && !ancoraHistorico) atualizarRef.current(); else mudarHistorico(busca); }}><label htmlFor="busca-historico">Buscar no histórico</label><div><input id="busca-historico" type="search" maxLength={200} value={buscaHistorico} onChange={e => setBuscaHistorico(e.target.value)} /><button className="secondary">Buscar mensagens</button></div></form>
+        {contextoHistorico && <button type="button" className="secondary" onClick={() => { setBuscaHistorico(''); mudarHistorico(''); }}>Voltar às mensagens recentes</button>}
         {cursorHistorico && <button className="secondary" disabled={maisMensagens} onClick={carregarHistorico}>{maisMensagens ? 'Carregando…' : 'Carregar mensagens anteriores'}</button>}
-        <ol ref={listaRef} onScroll={() => { const lista = listaRef.current; if (lista) { noFim.current = lista.scrollHeight - lista.scrollTop - lista.clientHeight < 48; if (noFim.current) setNovasMensagens(false); } }} className="chats-messages" aria-label="Mensagens">{selecionada.mensagens.length ? selecionada.mensagens.map(message => <li key={message.id} className={message.autor_id === user.id ? 'mine' : ''}><strong>{message.autor_id === user.id ? 'Você' : message.autor_nome}</strong><p>{message.texto}</p><time dateTime={message.criada_em}>{horario(message.criada_em)}</time></li>) : <li className="chats-no-messages">Nenhuma mensagem ainda. Envie a primeira para iniciar a conversa.</li>}</ol>
+        <ol ref={listaRef} onScroll={() => { const lista = listaRef.current; if (lista) { noFim.current = lista.scrollHeight - lista.scrollTop - lista.clientHeight < 48; if (noFim.current) setNovasMensagens(false); } }} className="chats-messages" aria-label="Mensagens">
+          {selecionada.mensagens.length ? selecionada.mensagens.map(message => <li key={message.id} data-mensagem-id={message.id} tabIndex={-1} className={message.autor_id === user.id ? 'mine' : ''}>
+            <strong>{message.autor_id === user.id ? 'Você' : message.autor_nome}</strong>
+            {message.resposta_a && <button type="button" className="chats-quote" onClick={() => abrirCitacao(message.resposta_a!.id)} aria-label={`Ir à mensagem de ${message.resposta_a.autor_nome}`}><strong>{message.resposta_a.autor_nome}</strong><span>{message.resposta_a.trecho}</span></button>}
+            <p>{message.texto}</p>
+            <div className="chats-message-footer">
+              <button type="button" disabled={enviandoId === selecionada.id} onClick={() => {
+                setCitacoes(items => ({ ...items, [selecionada.id]: { id: message.id, autor_nome: message.autor_nome, trecho: message.texto } }));
+                document.getElementById('mensagem-conversa')?.focus();
+              }}>Responder</button>
+              <time dateTime={message.criada_em}>{horario(message.criada_em)}</time>
+            </div>
+          </li>) : <li className="chats-no-messages">{contextoHistorico ? 'Nenhuma mensagem neste trecho.' : 'Nenhuma mensagem ainda. Envie a primeira para iniciar a conversa.'}</li>}
+        </ol>
         {novasMensagens && <button className="secondary" onClick={() => { const lista = listaRef.current; if (lista) lista.scrollTop = lista.scrollHeight; noFim.current = true; setNovasMensagens(false); }}>Ver novas mensagens</button>}
         {errosEnvio[selecionada.id] && <p className="chats-error" role="alert">{errosEnvio[selecionada.id]}</p>}
         {enviandoId === selecionada.id && <output className="chats-sync">Enviando mensagem…</output>}
+        {citacao && <div className="chats-reply" aria-label="Mensagem citada"><div className="chats-quote"><strong>Respondendo a {citacao.autor_nome}</strong><span>{citacao.trecho}</span></div><button type="button" className="secondary" disabled={enviandoId === selecionada.id} onClick={() => setCitacoes(items => ({ ...items, [selecionada.id]: null }))}>Cancelar resposta</button></div>}
         <form className="chats-composer" onSubmit={enviar}><label htmlFor="mensagem-conversa">Mensagem</label><div><textarea id="mensagem-conversa" maxLength={4000} rows={2} value={rascunho} disabled={enviandoId === selecionada.id} onChange={event => setRascunhos(items => ({ ...items, [selecionada.id]: event.target.value }))} placeholder="Escreva uma mensagem para a equipe" /><button className="primary" disabled={enviandoId !== null || !rascunho.trim()} aria-label={errosEnvio[selecionada.id] ? "Tentar enviar novamente" : "Enviar mensagem"}><Send size={18} /><span>{enviandoId === selecionada.id ? "Enviando…" : errosEnvio[selecionada.id] ? "Tentar novamente" : "Enviar"}</span></button></div></form>
       </> : <div className="chats-blank"><MessageSquare size={34} /><h2>{conversas.length ? 'Escolha uma conversa' : 'Nenhuma conversa ainda'}</h2><p>{conversas.length ? 'Selecione uma conversa da lista para ler e responder.' : 'Crie uma conversa para trocar mensagens com integrantes da equipe.'}</p></div>}
       {erro && <p className="chats-error" role="alert">{erro}</p>}

@@ -9,7 +9,7 @@ async function resposta<T>(response: Response): Promise<T> {
 }
 
 export type Pagina<T> = { resultados: T[]; proximo_cursor: string | null };
-export type ConsultaChat = FiltrosConversa & { cursor?: string | null; apos?: number };
+export type ConsultaChat = FiltrosConversa & { cursor?: string | null; apos?: number; ancora?: number | null };
 function parametros(f: ConsultaChat = {}) {
   const p = new URLSearchParams();
   if (f.palavraChave?.trim()) p.set('palavra', f.palavraChave.trim());
@@ -18,6 +18,7 @@ function parametros(f: ConsultaChat = {}) {
   if (f.participanteId) p.set('participante', String(f.participanteId));
   if (f.cursor) p.set('cursor', f.cursor);
   if (f.apos !== undefined) p.set('apos', String(f.apos));
+  if (f.ancora != null) p.set('ancora', String(f.ancora));
   return p.size ? `?${p}` : '';
 }
 export async function listarConversas(signal?: AbortSignal, filtros: ConsultaChat = {}) {
@@ -51,11 +52,11 @@ export async function obterConversa(conversaId: number, signal?: AbortSignal, co
   return resposta<ConversaFiltravel>(await fetch(`/api/conversas/${conversaId}/${parametros(consulta)}`, { credentials: 'same-origin', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000) }));
 }
 
-export async function enviarMensagem(conversaId: number, texto: string, clientId: string) {
+export async function enviarMensagem(conversaId: number, texto: string, clientId: string, respostaA?: number) {
   const token = await csrfToken();
   return resposta<MensagemConversa>(await fetch(`/api/conversas/${conversaId}/mensagens/`, {
     method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': token },
-    body: JSON.stringify({ texto, client_id: clientId }), signal: AbortSignal.timeout(15000),
+    body: JSON.stringify({ texto, client_id: clientId, resposta_a_id: respostaA }), signal: AbortSignal.timeout(15000),
   }));
 }
 

@@ -23,10 +23,19 @@ class MembroChatSerializer(serializers.ModelSerializer):
 class MensagemSerializer(serializers.ModelSerializer):
     autor_id = serializers.IntegerField(read_only=True)
     autor_nome = serializers.CharField(source="autor.nome", read_only=True)
+    resposta_a = serializers.SerializerMethodField()
 
     class Meta:
         model = MensagemConversa
-        fields = ("id", "texto", "criada_em", "autor_id", "autor_nome")
+        fields = ("id", "texto", "criada_em", "autor_id", "autor_nome", "resposta_a")
+
+    def get_resposta_a(self, obj):
+        original = obj.resposta_a
+        if original is None or original.conversa_id != obj.conversa_id:
+            return None
+        trecho = original.texto[:160]
+        return {"id": original.pk, "autor_nome": original.autor.nome,
+                "trecho": trecho + "…" if len(original.texto) > len(trecho) else trecho}
 
 
 class ConversaSerializer(serializers.ModelSerializer):
@@ -81,3 +90,9 @@ class CriarConversaSerializer(serializers.Serializer):
 class CriarMensagemSerializer(serializers.Serializer):
     client_id = serializers.UUIDField(required=False)
     texto = serializers.CharField(max_length=4000, trim_whitespace=True)
+    resposta_a_id = serializers.IntegerField(required=False, allow_null=True, min_value=1, max_value=9223372036854775807)
+
+    def validate_resposta_a_id(self, valor):
+        if valor is not None and not self.context["conversa"].mensagens.filter(pk=valor).exists():
+            raise serializers.ValidationError("Selecione uma mensagem desta conversa.")
+        return valor

@@ -23,6 +23,7 @@ class MensagemConversa(models.Model):
     autor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="mensagens_conversa")
     texto = models.CharField(max_length=4000)
     client_id = models.UUIDField(null=True, blank=True)
+    resposta_a = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="respostas")
     criada_em = models.DateTimeField(auto_now_add=True)
 
     class Meta:

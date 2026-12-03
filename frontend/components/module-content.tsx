@@ -29,24 +29,24 @@ export default function ModuleContent({
       ref={contentRef}
       id="conteudo"
       tabIndex={-1}
-      className="content"
+      className={page === 'chats' ? 'content chat-page' : 'content'}
       aria-labelledby="titulo-pagina"
     >
       <div className="page-heading">
         <div>
-          <span className="eyebrow">
+          {page !== 'chats' && <span className="eyebrow">
             {page === 'home' ? 'SEU ESPAÇO DE TRABALHO' : 'CENTRALIZA · VISAT'}
-          </span>
+          </span>}
           <h1 id="titulo-pagina">
             {page === 'home'
               ? `Olá, ${user.perfil === 'gestor' ? 'Gestor' : 'Inspetor'}.`
               : active.title}
           </h1>
-          <p>
+          {page !== 'chats' && <p>
             {page === 'home'
               ? user.perfil === 'gestor' ? 'Acompanhe prazos, distribuição e entregas da equipe.' : 'Veja seus prazos, aceites e entregas em um só lugar.'
               : active.description}
-          </p>
+          </p>}
         </div>
       </div>
       {page === 'demandas' ? <DemandasList user={user} /> : page === 'agenda' ? <AgendaCalendar user={user} /> : page === 'avisos' ? <AvisosFeed user={user} /> : page === 'equipe' ? <EquipeManagement /> : page === 'home' ? <HomeDashboard user={user} /> : page === 'chats' ? <ConversasWorkspace user={user} /> : (
