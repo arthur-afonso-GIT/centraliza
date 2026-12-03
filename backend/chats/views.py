@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.db.models import Case, CharField, When
 from django.db.models import Count, F, OuterRef, Subquery, Value
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
@@ -7,12 +8,13 @@ from rest_framework import exceptions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from chats.models import Conversa, LeituraConversa, MensagemConversa
+from chats.models import AnexoConversa, Conversa, LeituraConversa, MensagemConversa
 from chats.pesquisa import parametros, filtrar_conversas, filtrar_mensagens, paginar
 from chats.serializers import (
     CriarConversaSerializer, CriarMensagemSerializer, MarcarLeituraSerializer,
     MembroChatSerializer, MensagemSerializer, ResumoConversaSerializer, membros_ativos,
 )
+from demandas.anexos import baixar_arquivo
 from usuarios.models import VinculoEquipe
 
 
@@ -38,7 +40,9 @@ def conversa_completa(queryset, user):
     ).annotate(
         nao_lidas=Coalesce(Subquery(novas), Value(0)),
         ultima_mensagem=Subquery(MensagemConversa.objects.filter(conversa_id=OuterRef("pk"))
-                                .order_by("-criada_em", "-id").values("texto")[:1]),
+                                .order_by("-criada_em", "-id").annotate(
+                                    resumo=Case(When(texto="", then=Value("Anexo")), default=F("texto"), output_field=CharField()),
+                                ).values("resumo")[:1]),
     )
 
 
@@ -48,7 +52,7 @@ def conversa_para_escrita(user, pk):
 
 
 def pagina_mensagens(request, conversa, p):
-    qs = filtrar_mensagens(conversa.mensagens.select_related("autor"), p)
+    qs = filtrar_mensagens(conversa.mensagens.select_related("autor", "anexo"), p)
     if "apos" in p:
         qs = qs.filter(id__gt=p["apos"])
     rows, cursor = paginar(qs, request, p, f"mensagens:{conversa.pk}", asc="apos" in p)
@@ -97,25 +101,70 @@ class MensagemListView(APIView):
         conversa = get_object_or_404(conversas_permitidas(request.user), pk=pk)
         return Response(pagina_mensagens(request, conversa, parametros(request)))
 
-    @transaction.atomic
     def post(self, request, pk):
-        conversa = conversa_para_escrita(request.user, pk)
-        serializer = CriarMensagemSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        client_id = serializer.validated_data.get("client_id")
-        if client_id:
-            existente = MensagemConversa.objects.filter(
-                conversa=conversa, autor=request.user, client_id=client_id,
-            ).first()
-            if existente:
-                if existente.texto != serializer.validated_data["texto"]:
-                    return Response({"detail": "Identificador já utilizado para outra mensagem."}, status=status.HTTP_409_CONFLICT)
-                return Response(MensagemSerializer(existente).data)
-        mensagem = MensagemConversa.objects.create(
-            conversa=conversa, autor=request.user, texto=serializer.validated_data["texto"], client_id=client_id,
+        anexo = None
+        try:
+            with transaction.atomic():
+                conversa = conversa_para_escrita(request.user, pk)
+                serializer = CriarMensagemSerializer(data=request.data)
+                serializer.is_valid(raise_exception=True)
+                dados = serializer.validated_data
+                client_id = dados.get("client_id")
+                metadados = dados.get("metadados_anexo", {})
+                if client_id:
+                    existente = MensagemConversa.objects.select_related("anexo").filter(
+                        conversa=conversa, autor=request.user, client_id=client_id,
+                    ).first()
+                    if existente:
+                        anterior = getattr(existente, "anexo", None)
+                        mesmos_metadados = (
+                            all(getattr(anterior, chave) == valor for chave, valor in metadados.items())
+                            if anterior else not metadados
+                        )
+                        if existente.texto != dados["texto"] or bool(anterior) != bool(metadados) or not mesmos_metadados:
+                            return Response({"detail": "Identificador já utilizado para outra mensagem."}, status=status.HTTP_409_CONFLICT)
+                        return Response(MensagemSerializer(existente).data)
+                mensagem = MensagemConversa.objects.create(
+                    conversa=conversa, autor=request.user, texto=dados["texto"], client_id=client_id,
+                )
+                if metadados:
+                    anexo = AnexoConversa(mensagem=mensagem, **metadados)
+                    anexo.arquivo.save(dados["arquivo"].name, dados["arquivo"], save=False)
+                    anexo.save(force_insert=True)
+                Conversa.objects.filter(pk=conversa.pk).update(atualizada_em=timezone.now())
+                dados_resposta = MensagemSerializer(mensagem).data
+        except Exception:
+            if anexo and anexo.arquivo:
+                anexo.arquivo.delete(save=False)
+            raise
+        return Response(dados_resposta, status=status.HTTP_201_CREATED)
+
+
+class ConversaAnexoView(APIView):
+    def get(self, request, pk, anexo_id):
+        permitidas = conversas_permitidas(request.user).filter(pk=pk)
+        anexo = get_object_or_404(
+            AnexoConversa, pk=anexo_id, mensagem__conversa__in=permitidas, removido_em__isnull=True,
         )
-        Conversa.objects.filter(pk=conversa.pk).update(atualizada_em=timezone.now())
-        return Response(MensagemSerializer(mensagem).data, status=status.HTTP_201_CREATED)
+        try:
+            return baixar_arquivo(anexo.arquivo, anexo.nome_original, anexo.mime_type)
+        except FileNotFoundError as exc:
+            raise exceptions.NotFound() from exc
+
+    @transaction.atomic
+    def delete(self, request, pk, anexo_id):
+        conversa = conversa_para_escrita(request.user, pk)
+        anexo = get_object_or_404(
+            AnexoConversa.objects.select_related("mensagem"),
+            pk=anexo_id, mensagem__conversa=conversa,
+        )
+        if anexo.mensagem.autor_id != request.user.pk:
+            raise exceptions.PermissionDenied("Somente quem enviou pode remover o anexo.")
+        if anexo.removido_em is None:
+            anexo.removido_em = timezone.now()
+            anexo.removido_por = request.user
+            anexo.save(update_fields=["removido_em", "removido_por"])
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class ConversaLeituraView(APIView):

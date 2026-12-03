@@ -1,6 +1,12 @@
+from hashlib import sha256
+from pathlib import Path
+
+from django.core.exceptions import ValidationError
+from django.urls import reverse
 from rest_framework import serializers
 
 from chats.models import Conversa, MensagemConversa
+from demandas.anexos import validar_arquivo
 from usuarios.models import Usuario
 from django.db.models import Q
 
@@ -21,12 +27,24 @@ class MembroChatSerializer(serializers.ModelSerializer):
 
 
 class MensagemSerializer(serializers.ModelSerializer):
+    anexo = serializers.SerializerMethodField()
     autor_id = serializers.IntegerField(read_only=True)
     autor_nome = serializers.CharField(source="autor.nome", read_only=True)
 
     class Meta:
         model = MensagemConversa
-        fields = ("id", "texto", "criada_em", "autor_id", "autor_nome")
+        fields = ("id", "texto", "criada_em", "autor_id", "autor_nome", "anexo")
+
+    def get_anexo(self, obj):
+        anexo = getattr(obj, "anexo", None)
+        if not anexo:
+            return None
+        if anexo.removido_em:
+            return {"id": anexo.pk, "removido": True}
+        return {
+            "id": anexo.pk, "nome_original": anexo.nome_original, "tamanho": anexo.tamanho,
+            "download_url": reverse("conversas-anexo", kwargs={"pk": obj.conversa_id, "anexo_id": anexo.pk}),
+        }
 
 
 class ConversaSerializer(serializers.ModelSerializer):
@@ -80,4 +98,29 @@ class CriarConversaSerializer(serializers.Serializer):
 
 class CriarMensagemSerializer(serializers.Serializer):
     client_id = serializers.UUIDField(required=False)
-    texto = serializers.CharField(max_length=4000, trim_whitespace=True)
+    texto = serializers.CharField(max_length=4000, trim_whitespace=True, required=False, allow_blank=True)
+    arquivo = serializers.FileField(required=False, max_length=255)
+
+    def validate(self, attrs):
+        attrs.setdefault("texto", "")
+        arquivo = attrs.get("arquivo")
+        if not arquivo:
+            if not attrs["texto"]:
+                raise serializers.ValidationError({"texto": "Escreva uma mensagem ou anexe um arquivo."})
+            return attrs
+
+        try:
+            mime = validar_arquivo(arquivo)
+        except ValidationError as exc:
+            raise serializers.ValidationError(exc.message_dict) from exc
+        digest = sha256()
+        for chunk in arquivo.chunks():
+            digest.update(chunk)
+        arquivo.seek(0)
+        attrs["metadados_anexo"] = {
+            "nome_original": Path(arquivo.name).name,
+            "mime_type": mime,
+            "tamanho": arquivo.size,
+            "sha256": digest.hexdigest(),
+        }
+        return attrs
