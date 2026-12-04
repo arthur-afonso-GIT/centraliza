@@ -31,6 +31,29 @@ test('captura permanece na aba durante login e é removida após salvar', async 
   expect(await page.evaluate(() => sessionStorage.getItem('centraliza:captura-sei:v1'))).toBeNull();
 });
 
+test('captura omite equipes vazias ao criar a demanda', async ({ page }) => {
+  await page.goto('/login');
+  await page.getByLabel('Usuário').fill('demo.gestor.1');
+  await page.getByLabel('Senha').fill('senha-de-teste');
+  await page.getByRole('button', { name: /^Entrar/ }).click();
+  await page.evaluate(() => sessionStorage.setItem('centraliza:captura-sei:v1', JSON.stringify({
+    version: 1, sei_numero: 'PROCESSO-FICTICIO-2026-011', origem: 'Instituição demonstrativa',
+  })));
+  await page.goto('/captura-sei');
+  await expect(page.getByLabel('Número do processo SEI')).toHaveValue('PROCESSO-FICTICIO-2026-011');
+  let submitted: Record<string, unknown> | undefined;
+  page.on('request', request => {
+    if (request.url().endsWith('/api/demandas/') && request.method() === 'POST') {
+      submitted = request.postDataJSON() as Record<string, unknown>;
+    }
+  });
+  await page.getByLabel('Título da demanda').fill('Nova inspeção');
+  await page.getByLabel('Prazo').fill('2026-11-15T17:00');
+  await page.getByRole('button', { name: 'Criar demanda' }).click();
+  await expect(page).toHaveURL(/\/demandas\/90$/);
+  expect(submitted).not.toHaveProperty('equipes_ids');
+});
+
 test('captura ambígua pede número manual e cancelar descarta a aba', async ({ page }) => {
   await page.goto('/login');
   await page.getByLabel('Usuário').fill('demo.gestor.1');

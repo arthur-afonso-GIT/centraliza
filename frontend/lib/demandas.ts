@@ -94,6 +94,7 @@ export async function listarDemandasParaAgenda(signal?: AbortSignal) {
 export async function salvarDemanda(dados: DadosDemanda, id?: number, atualizadaEm?: string, prazoOriginal?: string) {
   const token = await csrfToken();
   const payload: Partial<DadosDemanda> & { atualizada_em?: string } = { ...dados, prazo: prazoParaApi(dados.prazo), atualizada_em: atualizadaEm };
+  if (!id && payload.equipes_ids?.length === 0) delete payload.equipes_ids;
   if (id && dados.prazo === prazoOriginal) delete payload.prazo;
   return resposta<DemandaDetalhe>(await fetch(id ? `/api/demandas/${id}/` : '/api/demandas/', {
     method: id ? 'PATCH' : 'POST', credentials: 'same-origin',
