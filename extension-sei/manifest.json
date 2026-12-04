@@ -4,12 +4,21 @@
   "version": "0.2.0",
   "description": "Reconhece páginas fictícias do SEI, avisa sobre a captura e abre uma aba de revisão no Centraliza.",
   "permissions": ["activeTab", "scripting"],
-  "host_permissions": ["http://localhost:3000/*"],
+  "host_permissions": [
+    "http://localhost:3000/*",
+    "https://centralizavisat.vercel.app/*"
+  ],
   "content_scripts": [{
-    "matches": ["http://localhost:3000/mock-sei/*"],
+    "matches": [
+      "http://localhost:3000/mock-sei/*",
+      "https://centralizavisat.vercel.app/mock-sei/*"
+    ],
     "js": ["notice.js"],
     "run_at": "document_idle"
   }],
-  "background": { "service_worker": "background.js", "type": "module" },
+  "background": {
+    "scripts": ["background.js"],
+    "service_worker": "background.js"
+  },
   "action": { "default_popup": "popup.html", "default_title": "Enviar processo ao Centraliza" }
 }

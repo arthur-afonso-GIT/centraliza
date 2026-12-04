@@ -1,9 +1,14 @@
 (() => {
   if (!document.body || document.getElementById('centraliza-sei-notice')) return;
 
+  const extensionApi = globalThis.browser ?? globalThis.chrome;
   const visible = selector => [...document.querySelectorAll(selector)]
     .filter(element => element.getClientRects().length > 0 && getComputedStyle(element).visibility !== 'hidden');
-  const processes = [...new Set(visible('[data-sei-processo]').map(element => (element.value ?? element.textContent ?? '').trim()).filter(Boolean))];
+  const readValues = selector => visible(selector)
+    .map(element => (element.value ?? element.textContent ?? '').trim())
+    .filter(Boolean);
+  const processes = [...new Set(readValues('[data-sei-processo]'))];
+  const demandantes = [...new Set(readValues('[data-demandante]'))];
   const hasDocument = visible('[data-sei-documento]').length > 0;
   if (processes.length === 0 && !hasDocument) return;
 
@@ -38,7 +43,21 @@
     review.disabled = true;
     review.textContent = 'Abrindo revisão…';
     try {
-      const result = await chrome.runtime.sendMessage({ type: 'capture-current-page' });
+      const avisos = [];
+      if (processes.length === 0) avisos.push('O número do processo SEI não foi identificado. Preencha-o manualmente no Centraliza.');
+      if (processes.length > 1) avisos.push('Há mais de um número de processo visível. Confira e preencha manualmente.');
+      if (demandantes.length !== 1) avisos.push('A instituição demandante não foi identificada com segurança. Confira esse campo no Centraliza.');
+      const payload = {
+        version: 1,
+        sei_numero: processes.length === 1 ? processes[0].slice(0, 80) : '',
+        origem: demandantes.length === 1 ? demandantes[0].slice(0, 200) : '',
+        aviso: avisos.join(' '),
+      };
+      const result = await extensionApi.runtime.sendMessage({
+        type: 'open-capture',
+        payload,
+        sourceUrl: location.href,
+      });
       if (!result?.ok) throw new Error(result?.error || 'Não foi possível abrir a revisão.');
       root.remove();
     } catch (error) {

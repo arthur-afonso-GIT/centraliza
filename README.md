@@ -32,7 +32,7 @@ Available in the current version:
 - **Request management** — managers can create, edit, assign, reassign, cancel, and filter team requests by assignee, deadline, or overdue state.
 - **SEI reference** — every new request requires a process number; normalized duplicates are blocked across teams. Managers can request access to an existing request, and managers of participating teams can approve or reject it.
 - **Assisted SEI intake** — managers can paste authorized label-and-value text into a temporary preview, review interpreted fields and possible duplicates, and explicitly confirm request creation; compatibility with the institutional SEI layout remains pending validation.
-- **Demonstration browser extension** — on local fictitious SEI pages, a Brave extension reads the visible process number and requesting institution, then opens a separate Centraliza review tab. It does not connect to the institutional SEI.
+- **Demonstration browser extension** — on the local or deployed fictitious SEI page, a Chrome or Firefox extension reads the visible process number and requesting institution, then opens a separate Centraliza review tab. It does not connect to the institutional SEI.
 - **Team directory and account management** — every member can view their own team; explicitly authorized managers can create, edit, activate, and deactivate accounts without accessing another team or deleting records.
 - **Role-based operational home** — managers receive team risk and workload indicators, while inspectors receive a personal summary of deadlines, corrections, appointments, and active notices.
 - **Former assignee access (HU22)** — inspectors can consult a read-only snapshot from their latest reassignment, without later request data or attachments.
@@ -159,7 +159,7 @@ centraliza/
 │   ├── public/            Browser assets
 │   └── tests/             Navigation, session, and accessibility checks
 ├── backend/               Django API, models, migrations, tests, and demo seed
-├── extension-sei/         Brave extension for local fictitious SEI pages
+├── extension-sei/         Chrome and Firefox extension for fictitious SEI pages
 ├── assets/                Project identity
 ├── docs/                  Planning, contracts, validation, and visual references
 └── graphify-out/           Versioned code graph
@@ -208,11 +208,13 @@ npm run dev
 
 Open the address printed by the terminal, normally http://localhost:3000. The frontend proxies `/api` to http://127.0.0.1:8000. Set `CENTRALIZA_API_URL` before starting the frontend to use another local API address.
 
-### Try the SEI capture demonstration in Brave
+### Try the SEI capture demonstration in Chrome or Firefox
 
-With the API and frontend running on their default local addresses, open `brave://extensions`, enable **Developer mode**, choose **Load unpacked**, and select the repository's `extension-sei` folder. Open [the fictitious process page](http://localhost:3000/mock-sei/processo.html). A small Centraliza notice offers **Revisar no Centraliza**; you can also click the extension icon and select **Enviar para revisão**. A new Centraliza tab opens with the process number and requesting institution ready for review. If you are signed out, log in in that new tab; the captured fields stay there until you save or cancel. Closing the tab discards the unsaved capture. If the extension was already installed, use **Reload** on `brave://extensions` to get the latest version.
+For Chrome, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select the repository's `extension-sei` folder. For Firefox, open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `extension-sei/manifest.json`. Firefox temporary add-ons are removed when the browser closes.
 
-The [fictitious document page](http://localhost:3000/mock-sei/documento.html) also shows the notice and demonstrates the distinction between process and document numbers. The [ambiguous example](http://localhost:3000/mock-sei/ambiguo.html) asks for manual correction. These pages contain demonstration data only. Remove the extension from `brave://extensions` when finished. The extension is restricted to `localhost:3000`; a real SEI page requires an authorized adapter and validation against anonymized examples. Government domains alone are not used to trigger the notice.
+Open [the deployed fictitious process page](https://centralizavisat.vercel.app/mock-sei/processo.html). A small Centraliza notice offers **Revisar no Centraliza**; you can also click the extension icon and select **Enviar para revisão**. A new Centraliza tab opens with the process number and requesting institution ready for review. If you are signed out, log in in that new tab; the captured fields stay there until you save or cancel. Closing the tab discards the unsaved capture. For local testing, the [local fictitious process page](http://localhost:3000/mock-sei/processo.html) is also supported when the frontend is running.
+
+The [local fictitious document page](http://localhost:3000/mock-sei/documento.html) demonstrates the distinction between process and document numbers. The [local ambiguous example](http://localhost:3000/mock-sei/ambiguo.html) asks for manual correction. These pages contain demonstration data only. Reload the extension in the browser's extension page after changing its files. The extension is restricted to the listed Centraliza mock pages; a real SEI page requires an authorized adapter and validation against anonymized examples. Government domains alone are not used to trigger the notice.
 
 ### Demonstration accounts
 
